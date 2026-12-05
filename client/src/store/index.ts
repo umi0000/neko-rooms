@@ -6,6 +6,7 @@ import {
   RoomsConfig,
   ConfigApi,
   RoomEntry,
+  RoomCopyOptions,
   RoomSettings,
   RoomStats,
   RoomsApi,
@@ -92,6 +93,11 @@ export default new Vuex.Store({
     async ROOMS_CREATE_AND_START({ commit }: ActionContext<State, State>, roomSettings: RoomSettings): Promise<RoomEntry> {
       const res = await roomsApi.roomCreate(roomSettings, true)
       commit('ROOMS_ADD', res.data);
+      return res.data
+    },
+    async ROOMS_COPY({ commit }: ActionContext<State, State>, { roomId, options }: { roomId: string; options: RoomCopyOptions }): Promise<RoomEntry> {
+      const res = await roomsApi.roomCopy(roomId, options)
+      commit('ROOMS_ADD', res.data)
       return res.data
     },
     async ROOMS_GET({ commit }: ActionContext<State, State>, roomId: string) {

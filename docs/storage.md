@@ -49,6 +49,14 @@ For this purpose, template path type is recommended, as policy file should only 
 
 ![Storage](storage.png)
 
+## Copy a Chromium room
+
+In the room list, choose **Copy room** to start a separate room from the same official Neko Chromium image version. The copy gets a new name, link, ports, and room passwords. It keeps the source's screen, codecs, and browser policy; custom environment variables and unrelated mounts are not copied.
+
+**Inherit browser data** is off by default. It requires room storage and the rooms service's admin basic or proxy authentication. Room passwords do not authorize copying. A running source is stopped and restarted to take the snapshot; a stopped source stays stopped. Resume or stop a paused room first. Use Chromium's standard profile, either in the container or directly mounted from that room's private storage, and don't share that profile with other writers.
+
+The copied profile is writable and private to the new room. It can contain sensitive website sessions: share the new room's link and passwords only with people authorized to use those sessions. Sites may still require login again, for example if a session expired or its credentials are bound to an external keyring. The rooms do not sync. Removing a room does not delete its private storage; remove its profile from `rooms/<room name>/` when it is no longer needed.
+
 ## Mount path whitelist
 
 If you want to mount any path from your filesystem, you need to whitelist it first.

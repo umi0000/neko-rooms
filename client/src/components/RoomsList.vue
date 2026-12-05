@@ -44,6 +44,7 @@
         <RoomActionBtn action="stop" :roomId="item.id" :disabled="!item.running && !item.paused" />
         <RoomActionBtn action="pause" :roomId="item.id" :disabled="!item.running" />
         <RoomActionBtn action="restart" :roomId="item.id" :disabled="!item.running" />
+        <RoomActionBtn v-if="item.copy_supported" action="copy" :roomId="item.id" />
       </template>
       <template v-slot:[`item.destroy`]="{ item }">
         <RoomActionBtn action="remove" :roomId="item.id" />

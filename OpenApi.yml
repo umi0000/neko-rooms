@@ -310,6 +310,50 @@ paths:
           description: Room not found
         '500':
           description: Internal server error
+  /api/rooms/{roomId}/copy:
+    post:
+      tags:
+        - rooms
+      summary: Copy and start a Neko Chromium room
+      description: |
+        Create a separate room from the source image version and settings, with new credentials.
+        Custom environment variables and non-policy data mounts are not copied.
+        Browser data inheritance requires authenticated admin access and room storage.
+        A running source is stopped for the snapshot and restarted before the copy starts.
+      operationId: roomCopy
+      parameters:
+        - in: path
+          name: roomId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomCopyOptions'
+      responses:
+        '201':
+          description: Copy started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomEntry'
+        '400':
+          description: Invalid copy options
+        '401':
+          description: Admin authentication required
+        '403':
+          description: Not authorized to copy browser data or non-same-origin request
+        '404':
+          description: Source room not found
+        '409':
+          description: Source or storage does not support the requested copy
+        '415':
+          description: Expected application/json
+        '500':
+          description: Internal server error
   /api/docker-compose.yaml:
     get:
       tags:
@@ -407,6 +451,17 @@ components:
         uses_mux:
           type: boolean
           example: true
+        browser_data_copy_enabled:
+          type: boolean
+          description: Storage is enabled and this request has authenticated admin access.
+
+    RoomCopyOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        inherit_browser_data:
+          type: boolean
+          default: false
 
     RoomEntry:
       type: object
@@ -426,6 +481,9 @@ components:
         is_outdated:
           type: boolean
           example: true
+        copy_supported:
+          type: boolean
+          description: The room uses a configured official Neko Chromium image.
         max_connections:
           type: number
           example: 10

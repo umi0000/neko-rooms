@@ -9,10 +9,11 @@ import (
 )
 
 type RoomsConfig struct {
-	Connections    uint16   `json:"connections"`
-	NekoImages     []string `json:"neko_images"`
-	StorageEnabled bool     `json:"storage_enabled"`
-	UsesMux        bool     `json:"uses_mux"`
+	Connections            uint16   `json:"connections"`
+	NekoImages             []string `json:"neko_images"`
+	StorageEnabled         bool     `json:"storage_enabled"`
+	UsesMux                bool     `json:"uses_mux"`
+	BrowserDataCopyEnabled bool     `json:"browser_data_copy_enabled"`
 }
 
 type RoomEntry struct {
@@ -21,6 +22,7 @@ type RoomEntry struct {
 	Name           string            `json:"name"`
 	NekoImage      string            `json:"neko_image"`
 	IsOutdated     bool              `json:"is_outdated"`
+	CopySupported  bool              `json:"copy_supported"`
 	MaxConnections uint16            `json:"max_connections"` // 0 when using mux
 	Running        bool              `json:"running"`
 	Paused         bool              `json:"paused"`
@@ -92,6 +94,10 @@ type RoomSettings struct {
 	BrowserPolicy *BrowserPolicy `json:"browser_policy,omitempty"`
 }
 
+type RoomCopyOptions struct {
+	InheritBrowserData bool `json:"inherit_browser_data"`
+}
+
 func (settings *RoomSettings) ToEnv(config *config.Room, ports PortSettings) ([]string, error) {
 	switch settings.ApiVersion {
 	case 2:
@@ -161,6 +167,7 @@ type RoomEvent struct {
 }
 
 var ErrRoomNotFound = fmt.Errorf("room not found")
+var ErrRoomCopyUnavailable = fmt.Errorf("room cannot be copied with these options")
 
 type RoomManager interface {
 	Config() RoomsConfig
@@ -168,6 +175,7 @@ type RoomManager interface {
 	ExportAsDockerCompose(ctx context.Context) ([]byte, error)
 
 	Create(ctx context.Context, settings RoomSettings) (string, error)
+	Copy(ctx context.Context, id string, options RoomCopyOptions) (*RoomEntry, error)
 	GetEntry(ctx context.Context, id string) (*RoomEntry, error)
 	GetEntryByName(ctx context.Context, name string) (*RoomEntry, error)
 	GetSettings(ctx context.Context, id string) (*RoomSettings, error)

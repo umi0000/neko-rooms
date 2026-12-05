@@ -215,6 +215,19 @@ export interface PullStatus {
 /**
  * 
  * @export
+ * @interface RoomCopyOptions
+ */
+export interface RoomCopyOptions {
+    /**
+     * 
+     * @type {boolean}
+     * @memberof RoomCopyOptions
+     */
+    'inherit_browser_data'?: boolean;
+}
+/**
+ * 
+ * @export
  * @interface RoomEntry
  */
 export interface RoomEntry {
@@ -248,6 +261,12 @@ export interface RoomEntry {
      * @memberof RoomEntry
      */
     'is_outdated'?: boolean;
+    /**
+     * The room uses a configured official Neko Chromium image.
+     * @type {boolean}
+     * @memberof RoomEntry
+     */
+    'copy_supported'?: boolean;
     /**
      * 0 when using mux
      * @type {number}
@@ -648,6 +667,12 @@ export interface RoomsConfig {
      * @memberof RoomsConfig
      */
     'uses_mux'?: boolean;
+    /**
+     * Storage is enabled and this request has authenticated admin access.
+     * @type {boolean}
+     * @memberof RoomsConfig
+     */
+    'browser_data_copy_enabled'?: boolean;
 }
 
 /**
@@ -1077,6 +1102,46 @@ export const RoomsApiAxiosParamCreator = function (configuration?: Configuration
             setSearchParams(localVarUrlObj, localVarQueryParameter);
             let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
             localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+         * @summary Copy and start a Neko Chromium room
+         * @param {string} roomId 
+         * @param {RoomCopyOptions} roomCopyOptions 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        roomCopy: async (roomId: string, roomCopyOptions: RoomCopyOptions, options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            // verify required parameter 'roomId' is not null or undefined
+            assertParamExists('roomCopy', 'roomId', roomId)
+            // verify required parameter 'roomCopyOptions' is not null or undefined
+            assertParamExists('roomCopy', 'roomCopyOptions', roomCopyOptions)
+            const localVarPath = `/api/rooms/{roomId}/copy`
+                .replace(`{${"roomId"}}`, encodeURIComponent(String(roomId)));
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'POST', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            localVarHeaderParameter['Content-Type'] = 'application/json';
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+            localVarRequestOptions.data = serializeDataIfNeeded(roomCopyOptions, localVarRequestOptions, configuration)
 
             return {
                 url: toPathString(localVarUrlObj),
@@ -1535,6 +1600,20 @@ export const RoomsApiFp = function(configuration?: Configuration) {
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
+         * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+         * @summary Copy and start a Neko Chromium room
+         * @param {string} roomId 
+         * @param {RoomCopyOptions} roomCopyOptions 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async roomCopy(roomId: string, roomCopyOptions: RoomCopyOptions, options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<RoomEntry>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.roomCopy(roomId, roomCopyOptions, options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['RoomsApi.roomCopy']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
          * 
          * @summary Create new room
          * @param {RoomSettings} roomSettings 
@@ -1713,6 +1792,17 @@ export const RoomsApiFactory = function (configuration?: Configuration, basePath
             return localVarFp.exportAsDockerCompose(options).then((request) => request(axios, basePath));
         },
         /**
+         * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+         * @summary Copy and start a Neko Chromium room
+         * @param {string} roomId 
+         * @param {RoomCopyOptions} roomCopyOptions 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        roomCopy(roomId: string, roomCopyOptions: RoomCopyOptions, options?: RawAxiosRequestConfig): AxiosPromise<RoomEntry> {
+            return localVarFp.roomCopy(roomId, roomCopyOptions, options).then((request) => request(axios, basePath));
+        },
+        /**
          * 
          * @summary Create new room
          * @param {RoomSettings} roomSettings 
@@ -1854,6 +1944,19 @@ export class RoomsApi extends BaseAPI {
      */
     public exportAsDockerCompose(options?: RawAxiosRequestConfig) {
         return RoomsApiFp(this.configuration).exportAsDockerCompose(options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+     * @summary Copy and start a Neko Chromium room
+     * @param {string} roomId 
+     * @param {RoomCopyOptions} roomCopyOptions 
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof RoomsApi
+     */
+    public roomCopy(roomId: string, roomCopyOptions: RoomCopyOptions, options?: RawAxiosRequestConfig) {
+        return RoomsApiFp(this.configuration).roomCopy(roomId, roomCopyOptions, options).then((request) => request(this.axios, this.basePath));
     }
 
     /**

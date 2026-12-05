@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -86,6 +88,51 @@ func (manager *ApiManagerCtx) roomCreate(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
+}
+
+func (manager *ApiManagerCtx) roomCopy(w http.ResponseWriter, r *http.Request) {
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		http.Error(w, "expected application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+
+	// Admin authentication may use browser credentials, even with CORS enabled.
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) ||
+			(u.Scheme != "https" && u.Scheme != "http") || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "room copies require a same-origin request", http.StatusForbidden)
+			return
+		}
+	}
+
+	var options *types.RoomCopyOptions
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&options); err != nil || options == nil || decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "invalid room copy options", http.StatusBadRequest)
+		return
+	}
+	if options.InheritBrowserData && !types.HasAdminAuth(r.Context()) {
+		http.Error(w, "inheriting browser data requires authenticated admin access", http.StatusForbidden)
+		return
+	}
+
+	response, err := manager.rooms.Copy(r.Context(), chi.URLParam(r, "roomId"), *options)
+	switch {
+	case errors.Is(err, types.ErrRoomNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, types.ErrRoomCopyUnavailable):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		manager.logger.Error().Err(err).Msg("copy: failed to copy room")
+		http.Error(w, "failed to copy room; check the server logs", http.StatusInternalServerError)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(response)
+	}
 }
 
 func (manager *ApiManagerCtx) roomRecreate(w http.ResponseWriter, r *http.Request) {

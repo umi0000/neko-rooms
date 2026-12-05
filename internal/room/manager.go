@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/docker/cli/opts"
@@ -53,10 +54,12 @@ func New(client *dockerClient.Client, config *config.Room) *RoomManagerCtx {
 }
 
 type RoomManagerCtx struct {
-	logger zerolog.Logger
-	config *config.Room
-	client *dockerClient.Client
-	events *events
+	logger      zerolog.Logger
+	config      *config.Room
+	client      *dockerClient.Client
+	events      *events
+	createMu    sync.Mutex
+	lifecycleMu sync.RWMutex
 }
 
 func (manager *RoomManagerCtx) Config() types.RoomsConfig {
@@ -76,7 +79,7 @@ func (manager *RoomManagerCtx) List(ctx context.Context, labels map[string]strin
 
 	result := make([]types.RoomEntry, 0, len(containers))
 	for _, container := range containers {
-		entry, err := manager.containerToEntry(container)
+		entry, err := manager.containerToEntry(ctx, container)
 		if err != nil {
 			return nil, err
 		}
@@ -242,6 +245,13 @@ func (manager *RoomManagerCtx) ExportAsDockerCompose(ctx context.Context) ([]byt
 }
 
 func (manager *RoomManagerCtx) Create(ctx context.Context, settings types.RoomSettings) (string, error) {
+	return manager.create(ctx, settings, "", nil)
+}
+
+func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSettings, pinnedImage string, policySnapshot []byte) (string, error) {
+	manager.createMu.Lock()
+	defer manager.createMu.Unlock()
+
 	if settings.Name != "" && !dockerNames.RestrictedNamePattern.MatchString(settings.Name) {
 		return "", fmt.Errorf("invalid container name, must match %s", dockerNames.RestrictedNameChars)
 	}
@@ -313,7 +323,7 @@ func (manager *RoomManagerCtx) Create(ctx context.Context, settings types.RoomSe
 	}
 
 	portBindings := nat.PortMap{}
-	for port := epr.Min; port <= epr.Max; port++ {
+	for port := int(epr.Min); port <= int(epr.Max); port++ {
 		portBindings[nat.Port(fmt.Sprintf("%d/udp", port))] = []nat.PortBinding{
 			{
 				HostIP:   "0.0.0.0",
@@ -454,13 +464,16 @@ func (manager *RoomManagerCtx) Create(ctx context.Context, settings types.RoomSe
 			return "", fmt.Errorf("policies cannot be specified, because storage is disabled or unavailable")
 		}
 
-		policyJson, err := policies.Generate(settings.BrowserPolicy.Content, settings.BrowserPolicy.Type)
-		if err != nil {
-			return "", err
+		if policySnapshot == nil {
+			policyJSON, err := policies.Generate(settings.BrowserPolicy.Content, settings.BrowserPolicy.Type)
+			if err != nil {
+				return "", err
+			}
+			policySnapshot = []byte(policyJSON)
 		}
 
 		// create policy path (+ also get host path)
-		policyPath := fmt.Sprintf("/%s-%s-policy.json", roomName, settings.BrowserPolicy.Type)
+		policyPath := roomPolicyPath(roomName, settings.BrowserPolicy)
 		templateInternalPath := path.Join(manager.config.StorageInternal, templateStoragePath)
 		policyInternalPath := path.Join(templateInternalPath, policyPath)
 
@@ -472,7 +485,7 @@ func (manager *RoomManagerCtx) Create(ctx context.Context, settings types.RoomSe
 		}
 
 		// write policy to file
-		if err := os.WriteFile(policyInternalPath, []byte(policyJson), 0644); err != nil {
+		if err := os.WriteFile(policyInternalPath, policySnapshot, 0644); err != nil {
 			return "", err
 		}
 
@@ -620,6 +633,9 @@ func (manager *RoomManagerCtx) Create(ctx context.Context, settings types.RoomSe
 		hostname = settings.Hostname
 	}
 
+	if pinnedImage == "" {
+		pinnedImage = settings.NekoImage
+	}
 	config := &dockerContainer.Config{
 		// Hostname
 		Hostname: hostname,
@@ -630,8 +646,8 @@ func (manager *RoomManagerCtx) Create(ctx context.Context, settings types.RoomSe
 		ExposedPorts: exposedPorts,
 		// List of environment variable to set in the container
 		Env: env,
-		// Name of the image as it was passed by the operator (e.g. could be symbolic)
-		Image: settings.NekoImage,
+		// Copies use the source's immutable image ID; the configured reference stays in the labels.
+		Image: pinnedImage,
 		// List of labels set to this container
 		Labels: labels,
 	}
@@ -705,7 +721,7 @@ func (manager *RoomManagerCtx) GetEntry(ctx context.Context, id string) (*types.
 		return nil, err
 	}
 
-	return manager.containerToEntry(*container)
+	return manager.containerToEntry(ctx, *container)
 }
 
 func (manager *RoomManagerCtx) GetEntryByName(ctx context.Context, name string) (*types.RoomEntry, error) {
@@ -714,10 +730,13 @@ func (manager *RoomManagerCtx) GetEntryByName(ctx context.Context, name string) 
 		return nil, err
 	}
 
-	return manager.containerToEntry(*container)
+	return manager.containerToEntry(ctx, *container)
 }
 
 func (manager *RoomManagerCtx) Remove(ctx context.Context, id string) error {
+	manager.lifecycleMu.RLock()
+	defer manager.lifecycleMu.RUnlock()
+
 	_, err := manager.inspectContainer(ctx, id)
 	if err != nil {
 		return err
@@ -747,7 +766,10 @@ func (manager *RoomManagerCtx) GetSettings(ctx context.Context, id string) (*typ
 	if err != nil {
 		return nil, err
 	}
+	return manager.settingsFromContainer(container)
+}
 
+func (manager *RoomManagerCtx) settingsFromContainer(container *dockerContainer.InspectResponse) (*types.RoomSettings, error) {
 	labels, err := manager.extractLabels(container.Config.Labels)
 	if err != nil {
 		return nil, err
@@ -761,12 +783,12 @@ func (manager *RoomManagerCtx) GetSettings(ctx context.Context, id string) (*typ
 		mountType := types.MountPublic
 		hostPath := mount.Source
 
-		if strings.HasPrefix(hostPath, privateStorageRoot) {
+		if withinPath(privateStorageRoot, hostPath) {
 			mountType = types.MountPrivate
-			hostPath = strings.TrimPrefix(hostPath, privateStorageRoot)
-		} else if strings.HasPrefix(hostPath, templateStorageRoot) {
+			hostPath = path.Join("/", strings.TrimPrefix(hostPath, privateStorageRoot))
+		} else if withinPath(templateStorageRoot, hostPath) {
 			mountType = types.MountTemplate
-			hostPath = strings.TrimPrefix(hostPath, templateStorageRoot)
+			hostPath = path.Join("/", strings.TrimPrefix(hostPath, templateStorageRoot))
 		} else if !mount.RW {
 			mountType = types.MountProtected
 		}
@@ -985,6 +1007,9 @@ func (manager *RoomManagerCtx) GetStats(ctx context.Context, id string) (*types.
 }
 
 func (manager *RoomManagerCtx) Start(ctx context.Context, id string) error {
+	manager.lifecycleMu.RLock()
+	defer manager.lifecycleMu.RUnlock()
+
 	container, err := manager.inspectContainer(ctx, id)
 	if err != nil {
 		return err
@@ -1004,6 +1029,9 @@ func (manager *RoomManagerCtx) Start(ctx context.Context, id string) error {
 }
 
 func (manager *RoomManagerCtx) Stop(ctx context.Context, id string) error {
+	manager.lifecycleMu.RLock()
+	defer manager.lifecycleMu.RUnlock()
+
 	_, err := manager.inspectContainer(ctx, id)
 	if err != nil {
 		return err
@@ -1017,6 +1045,9 @@ func (manager *RoomManagerCtx) Stop(ctx context.Context, id string) error {
 }
 
 func (manager *RoomManagerCtx) Restart(ctx context.Context, id string) error {
+	manager.lifecycleMu.RLock()
+	defer manager.lifecycleMu.RUnlock()
+
 	_, err := manager.inspectContainer(ctx, id)
 	if err != nil {
 		return err
@@ -1030,6 +1061,9 @@ func (manager *RoomManagerCtx) Restart(ctx context.Context, id string) error {
 }
 
 func (manager *RoomManagerCtx) Pause(ctx context.Context, id string) error {
+	manager.lifecycleMu.RLock()
+	defer manager.lifecycleMu.RUnlock()
+
 	_, err := manager.inspectContainer(ctx, id)
 	if err != nil {
 		return err

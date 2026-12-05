@@ -14,20 +14,28 @@ import (
 	"github.com/m1k1o/neko-rooms/internal/types"
 )
 
-func (manager *RoomManagerCtx) containerToEntry(container dockerContainer.Summary) (*types.RoomEntry, error) {
+func (manager *RoomManagerCtx) containerToEntry(ctx context.Context, container dockerContainer.Summary) (*types.RoomEntry, error) {
 	labels, err := manager.extractLabels(container.Labels)
 	if err != nil {
 		return nil, err
 	}
 
 	roomId := container.ID[:12]
+	outdated := labels.NekoImage != container.Image
+	if outdated && container.Image == container.ImageID {
+		// Docker reports an ID for both pinned containers and moved tags.
+		if image, err := manager.client.ImageInspect(ctx, labels.NekoImage); err == nil {
+			outdated = image.ID != container.ImageID
+		}
+	}
 
 	entry := &types.RoomEntry{
 		ID:             roomId,
 		URL:            labels.URL,
 		Name:           labels.Name,
 		NekoImage:      labels.NekoImage,
-		IsOutdated:     labels.NekoImage != container.Image,
+		IsOutdated:     outdated,
+		CopySupported:  manager.copySupported(labels.NekoImage),
 		MaxConnections: labels.Epr.Max - labels.Epr.Min + 1,
 		Running:        container.State == "running",
 		Paused:         container.State == "paused",

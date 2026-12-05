@@ -89,30 +89,31 @@ func New(ApiManager types.ApiManager, roomConfig *config.Room, config *config.Se
 				// add x-forwarded headers
 				//
 
-				if clientIP, _, err := net.SplitHostPort(req.RemoteAddr); err == nil {
-					req.Header.Add("X-Forwarded-For", clientIP)
+				req.Header.Del("X-Forwarded-For")
+				if clientIP, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+					req.Header.Set("X-Forwarded-For", clientIP)
 				}
 
 				if r.Method != "" {
-					req.Header.Add("X-Forwarded-Method", r.Method)
+					req.Header.Set("X-Forwarded-Method", r.Method)
 				} else {
 					req.Header.Del("X-Forwarded-Method")
 				}
 
 				if r.TLS != nil {
-					req.Header.Add("X-Forwarded-Proto", "https")
+					req.Header.Set("X-Forwarded-Proto", "https")
 				} else {
-					req.Header.Add("X-Forwarded-Proto", "http")
+					req.Header.Set("X-Forwarded-Proto", "http")
 				}
 
 				if r.Host != "" {
-					req.Header.Add("X-Forwarded-Host", r.Host)
+					req.Header.Set("X-Forwarded-Host", r.Host)
 				} else {
 					req.Header.Del("X-Forwarded-Host")
 				}
 
 				if r.URL.RequestURI() != "" {
-					req.Header.Add("X-Forwarded-Uri", r.URL.RequestURI())
+					req.Header.Set("X-Forwarded-Uri", r.URL.RequestURI())
 				} else {
 					req.Header.Del("X-Forwarded-Uri")
 				}
@@ -151,7 +152,7 @@ func New(ApiManager types.ApiManager, roomConfig *config.Room, config *config.Se
 					_, _ = io.Copy(io.Discard, res.Body)
 				}
 
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, r.WithContext(types.WithAdminAuth(r.Context())))
 			})
 		}
 
@@ -165,7 +166,7 @@ func New(ApiManager types.ApiManager, roomConfig *config.Room, config *config.Se
 					return
 				}
 
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, r.WithContext(types.WithAdminAuth(r.Context())))
 			})
 		}
 

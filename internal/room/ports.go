@@ -16,32 +16,25 @@ func (manager *RoomManagerCtx) allocatePorts(ctx context.Context, sum uint16) (E
 		return EprPorts{}, fmt.Errorf("unable to allocate 0 ports")
 	}
 
-	min := manager.config.EprMin
-	max := manager.config.EprMax
-
-	epr := EprPorts{
-		Min: min,
-		Max: min + sum - 1,
-	}
-
+	next := int(manager.config.EprMin)
+	count := int(sum)
 	ports, err := manager.getUsedPorts(ctx)
 	if err != nil {
-		return epr, err
+		return EprPorts{}, err
 	}
-
 	for _, port := range ports {
-		if (epr.Min >= port.Min && epr.Min <= port.Max) ||
-			(epr.Max >= port.Min && epr.Max <= port.Max) {
-			epr.Min = port.Max + 1
-			epr.Max = port.Max + sum
+		if next+count-1 < int(port.Min) {
+			break
+		}
+		if next <= int(port.Max) {
+			next = int(port.Max) + 1
 		}
 	}
-
-	if epr.Min > max || epr.Max > max {
-		return epr, fmt.Errorf("unable to allocate ports: not enough ports")
+	end := next + count - 1
+	if end > int(manager.config.EprMax) {
+		return EprPorts{}, fmt.Errorf("unable to allocate ports: not enough ports")
 	}
-
-	return epr, nil
+	return EprPorts{Min: uint16(next), Max: uint16(end)}, nil
 }
 
 func (manager *RoomManagerCtx) getUsedPorts(ctx context.Context) ([]EprPorts, error) {
