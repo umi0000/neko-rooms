@@ -19,8 +19,15 @@ services:
       - "NEKO_ROOMS_INSTANCE_NETWORK=neko-rooms-net"
       - "NEKO_ROOMS_TRAEFIK_ENABLED=false"
       - "NEKO_ROOMS_PATH_PREFIX=/room/"
+      - >-
+        NEKO_ROOMS_NEKO_IMAGES=ghcr.io/m1k1o/neko/firefox ghcr.io/m1k1o/neko/waterfox
+        ghcr.io/m1k1o/neko/tor-browser ghcr.io/m1k1o/neko/chromium neko-new/chromium:drag-drop
+        ghcr.io/m1k1o/neko/google-chrome ghcr.io/m1k1o/neko/ungoogled-chromium
+        ghcr.io/m1k1o/neko/microsoft-edge ghcr.io/m1k1o/neko/brave ghcr.io/m1k1o/neko/vivaldi
+        ghcr.io/m1k1o/neko/opera ghcr.io/m1k1o/neko/remmina ghcr.io/m1k1o/neko/vlc
+        ghcr.io/m1k1o/neko/xfce ghcr.io/m1k1o/neko/kde
       - "NEKO_ROOMS_ADMIN_USERNAME=admin"
-      - "NEKO_ROOMS_ADMIN_PASSWORD=12345678"
+      - "NEKO_ROOMS_ADMIN_PASSWORD=${NEKO_ROOMS_ADMIN_PASSWORD:?set the admin password in .env}"
       - "NEKO_ROOMS_STORAGE_ENABLED=true"
       - "NEKO_ROOMS_STORAGE_INTERNAL=/data"
       - "NEKO_ROOMS_STORAGE_EXTERNAL=/opt/neko-rooms/data"
