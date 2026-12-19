@@ -30,7 +30,7 @@ func (l *logformatter) NewLogEntry(r *http.Request) middleware.LogEntry {
 	req["method"] = r.Method
 	req["remote"] = r.RemoteAddr
 	req["agent"] = r.UserAgent()
-	req["uri"] = fmt.Sprintf("%s://%s%s", scheme, r.Host, r.RequestURI)
+	req["uri"] = fmt.Sprintf("%s://%s%s", scheme, r.Host, r.URL.EscapedPath())
 
 	fields := map[string]any{}
 	fields["req"] = req

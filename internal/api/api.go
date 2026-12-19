@@ -5,13 +5,15 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/m1k1o/neko-rooms/internal/gateway"
 	"github.com/m1k1o/neko-rooms/internal/types"
 )
 
 type ApiManagerCtx struct {
-	logger zerolog.Logger
-	rooms  types.RoomManager
-	pull   types.PullManager
+	Gateway *gateway.Gateway
+	logger  zerolog.Logger
+	rooms   types.RoomManager
+	pull    types.PullManager
 }
 
 func New(rooms types.RoomManager, pull types.PullManager) *ApiManagerCtx {
@@ -28,6 +30,10 @@ func (manager *ApiManagerCtx) Mount(r chi.Router) {
 	//
 
 	r.Get("/config/rooms", manager.configRooms)
+	if manager.Gateway != nil {
+		r.Get("/access", manager.Gateway.Options)
+		r.Put("/access", manager.Gateway.Options)
+	}
 
 	//
 	// pull
@@ -61,6 +67,10 @@ func (manager *ApiManagerCtx) Mount(r chi.Router) {
 		r.Post("/pause", manager.roomGenericAction(manager.rooms.Pause))
 		r.Post("/recreate", manager.roomRecreate)
 		r.Post("/copy", manager.roomCopy)
+		if manager.Gateway != nil {
+			r.Put("/access", manager.Gateway.Edit)
+			r.Post("/enter", manager.Gateway.Enter)
+		}
 	})
 
 	r.Get("/docker-compose.yaml", manager.dockerCompose)

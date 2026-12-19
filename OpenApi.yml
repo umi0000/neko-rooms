@@ -8,10 +8,112 @@ servers:
     url: https://virtserver.swaggerhub.com/m1k1o/neko-rooms/1.0.0
 tags:
   - name: config
-    description: config endpoints
+    description: Admin configuration endpoints under the configured admin prefix. OIDC deployments require HTTP Basic authentication here.
   - name: rooms
-    description: room endpoints
+    description: Admin room endpoints under the configured admin prefix. OIDC deployments require HTTP Basic authentication here.
+  - name: user
+    description: OIDC portal endpoints at the site root. Sign in at /user/ before calling these endpoints.
 paths:
+  /user/api:
+    get:
+      tags: [user]
+      summary: List rooms available to the current Keycloak user
+      operationId: userPortal
+      responses:
+        '200':
+          description: Only rooms the user can enter, without room access lists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPortal'
+        '401':
+          description: Sign in again at /user/
+        '500':
+          description: Internal server error
+  /user/api/rooms:
+    post:
+      tags: [user]
+      summary: Create and start a room with a fresh Chromium profile
+      description: |
+        Requires allow_create and a same-origin request. Only a name is accepted.
+        The creator gets user access, not room administrator access.
+      operationId: userRoomCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserRoomSettings'
+      responses:
+        '201':
+          description: Room created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomEntry'
+        '400':
+          description: Invalid room request
+        '401':
+          description: Sign in again at /user/
+        '403':
+          description: Creation not allowed or request not same-origin
+        '409':
+          description: Room name unavailable or insufficient capacity
+        '415':
+          description: Expected application/json
+        '500':
+          description: Internal server error
+  /auth/logout:
+    post:
+      tags: [user]
+      summary: End the current OIDC session using a same-origin browser form
+      operationId: userLogout
+      responses:
+        '303':
+          description: Session cleared; redirect to sign out at the identity provider
+        '403':
+          description: Request not same-origin
+  /api/access:
+    get:
+      tags: [config]
+      summary: Get OIDC portal permissions
+      operationId: accessGet
+      responses:
+        '200':
+          description: Current portal permissions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessSettings'
+        '401':
+          description: Admin authentication required
+    put:
+      tags: [config]
+      summary: Set OIDC portal permissions
+      operationId: accessSet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessSettings'
+      responses:
+        '200':
+          description: Updated portal permissions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessSettings'
+        '400':
+          description: Invalid permissions
+        '401':
+          description: Admin authentication required
+        '403':
+          description: Request not same-origin
+        '415':
+          description: Expected application/json
+        '500':
+          description: Internal server error
   /api/config/rooms:
     get:
       tags:
@@ -55,6 +157,7 @@ paths:
       tags:
         - rooms
       summary: Create new room
+      description: In OIDC mode use neko-new/chromium:drag-drop and access instead of room passwords.
       operationId: roomCreate
       parameters:
         - in: query
@@ -147,6 +250,69 @@ paths:
           description: Bad request
         '404':
           description: Room not found
+        '500':
+          description: Internal server error
+  /api/rooms/{roomId}/access:
+    put:
+      tags: [rooms]
+      summary: Replace the Keycloak access lists of an existing room
+      operationId: roomAccessSet
+      parameters:
+        - in: path
+          name: roomId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomAccess'
+      responses:
+        '200':
+          description: Updated access lists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomAccess'
+        '400':
+          description: Invalid access lists
+        '401':
+          description: Admin authentication required
+        '403':
+          description: Request not same-origin
+        '404':
+          description: Room not found
+        '409':
+          description: Room is not configured for OIDC
+        '415':
+          description: Expected application/json
+        '500':
+          description: Internal server error
+  /api/rooms/{roomId}/enter:
+    post:
+      tags: [rooms]
+      summary: Enter an OIDC room as the management administrator
+      description: Submit a same-origin browser form under the admin path prefix. Share the room URL instead of this endpoint.
+      operationId: roomEnter
+      parameters:
+        - in: path
+          name: roomId
+          required: true
+          schema:
+            type: string
+      responses:
+        '303':
+          description: Sets a room-scoped administrator cookie and redirects to the room
+        '401':
+          description: Admin authentication required
+        '403':
+          description: Request not same-origin
+        '404':
+          description: Room not found
+        '409':
+          description: Room is not configured for OIDC
         '500':
           description: Internal server error
   /api/rooms/{roomId}/settings:
@@ -316,10 +482,14 @@ paths:
         - rooms
       summary: Copy and start a Neko Chromium room
       description: |
-        Create a separate room from the source image version and settings, with new credentials.
+        Create a separate room from the source image version and settings.
+        In OIDC mode, copying legacy Chromium migrates to the trusted image.
+        Stop a legacy source before inheriting its browser data.
+        Permissions are never inherited. Supply new access lists in OIDC mode;
+        otherwise the copy gets fresh passwords.
         Custom environment variables and non-policy data mounts are not copied.
         Browser data inheritance requires authenticated admin access and room storage.
-        A running source is stopped for the snapshot and restarted before the copy starts.
+        For non-migration copies, a running source is stopped for the snapshot and restarted before the copy starts.
       operationId: roomCopy
       parameters:
         - in: path
@@ -434,6 +604,61 @@ paths:
 
 components:
   schemas:
+    AccessSettings:
+      type: object
+      additionalProperties: false
+      required: [allow_create]
+      properties:
+        allow_create:
+          type: boolean
+          description: Allow Keycloak users to create new rooms in the user portal.
+          default: false
+
+    UserPortal:
+      type: object
+      required: [username, allow_create, rooms]
+      properties:
+        username:
+          type: string
+        allow_create:
+          type: boolean
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomEntry'
+
+    UserRoomSettings:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 63
+          pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]+$'
+          example: team-browser
+
+    RoomAccess:
+      type: object
+      additionalProperties: false
+      description: |
+        OIDC only. Entries match an exact Keycloak preferred_username or full group
+        path starting with /. Room admins can also enter. Empty lists grant no
+        Keycloak users access. Management administrators authenticate separately.
+      required: [users, admins]
+      properties:
+        users:
+          type: array
+          items:
+            type: string
+          example: [alice, /engineering/team]
+        admins:
+          type: array
+          items:
+            type: string
+          example: [/engineering/leads]
+
     RoomsConfig:
       type: object
       properties:
@@ -454,18 +679,30 @@ components:
         browser_data_copy_enabled:
           type: boolean
           description: Storage is enabled and this request has authenticated admin access.
+        oidc_enabled:
+          type: boolean
+          description: Room access uses Keycloak instead of room passwords.
 
     RoomCopyOptions:
       type: object
       additionalProperties: false
       properties:
+        name:
+          type: string
+          description: New room name. Omit for a generated name.
+        access:
+          $ref: '#/components/schemas/RoomAccess'
         inherit_browser_data:
           type: boolean
           default: false
 
     RoomEntry:
       type: object
+      required: [id, name, url]
+      description: In OIDC admin responses, only migrated rooms include access. The user portal never returns access.
       properties:
+        access:
+          $ref: '#/components/schemas/RoomAccess'
         id:
           type: string
           example: bc04dace10
@@ -483,7 +720,7 @@ components:
           example: true
         copy_supported:
           type: boolean
-          description: The room uses a configured official Neko Chromium image.
+          description: The room uses a supported Chromium image, including neko-new/chromium:drag-drop.
         max_connections:
           type: number
           example: 10
@@ -553,6 +790,8 @@ components:
     RoomSettings:
       type: object
       properties:
+        access:
+          $ref: '#/components/schemas/RoomAccess'
         api_version:
           type: number
           description: if not set, version is taken from neko_image
@@ -568,9 +807,11 @@ components:
           description: 0 when using mux
         user_pass:
           type: string
+          description: Only for rooms without OIDC.
           example: neko
         admin_pass:
           type: string
+          description: Only for rooms without OIDC.
           example: admin
         control_protection:
           type: boolean

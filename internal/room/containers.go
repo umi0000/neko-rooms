@@ -31,6 +31,7 @@ func (manager *RoomManagerCtx) containerToEntry(ctx context.Context, container d
 
 	entry := &types.RoomEntry{
 		ID:             roomId,
+		AccessID:       container.Labels[accessIDLabel],
 		URL:            labels.URL,
 		Name:           labels.Name,
 		NekoImage:      labels.NekoImage,

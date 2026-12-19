@@ -21,7 +21,18 @@ type Traefik struct {
 	Port         string // deprecated
 }
 
+const TrustedImage = "neko-new/chromium:drag-drop"
+
+type RoomAccess struct {
+	Users  []string `json:"users"`
+	Admins []string `json:"admins"`
+}
+
 type Room struct {
+	TrustedPublicKey string
+	StatsToken       func(audience string) string             `json:"-"`
+	InitAccess       func(id string, access RoomAccess) error `json:"-"`
+
 	Mux    bool
 	EprMin uint16
 	EprMax uint16

@@ -1,10 +1,10 @@
 .gitignore
 .npmignore
-.openapi-generator-ignore
 api.ts
 base.ts
 common.ts
 configuration.ts
+docs/AccessSettings.md
 docs/BrowserPolicy.md
 docs/BrowserPolicyContent.md
 docs/BrowserPolicyExtension.md
@@ -14,6 +14,7 @@ docs/PullLayer.md
 docs/PullLayerProgressDetail.md
 docs/PullStart.md
 docs/PullStatus.md
+docs/RoomAccess.md
 docs/RoomCopyOptions.md
 docs/RoomEntry.md
 docs/RoomMember.md
@@ -23,5 +24,8 @@ docs/RoomSettings.md
 docs/RoomStats.md
 docs/RoomsApi.md
 docs/RoomsConfig.md
+docs/UserApi.md
+docs/UserPortal.md
+docs/UserRoomSettings.md
 git_push.sh
 index.ts

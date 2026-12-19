@@ -8,7 +8,10 @@ import (
 	"github.com/m1k1o/neko-rooms/internal/config"
 )
 
+type RoomAccess = config.RoomAccess
+
 type RoomsConfig struct {
+	OIDCEnabled            bool     `json:"oidc_enabled"`
 	Connections            uint16   `json:"connections"`
 	NekoImages             []string `json:"neko_images"`
 	StorageEnabled         bool     `json:"storage_enabled"`
@@ -17,6 +20,8 @@ type RoomsConfig struct {
 }
 
 type RoomEntry struct {
+	AccessID       string            `json:"-"`
+	Access         *RoomAccess       `json:"access,omitempty"`
 	ID             string            `json:"id"`
 	URL            string            `json:"url"`
 	Name           string            `json:"name"`
@@ -59,7 +64,9 @@ type RoomResources struct {
 }
 
 type RoomSettings struct {
-	ApiVersion int `json:"api_version"`
+	AccessID   string      `json:"-"`
+	Access     *RoomAccess `json:"access,omitempty"`
+	ApiVersion int         `json:"api_version"`
 
 	Name           string `json:"name"`
 	NekoImage      string `json:"neko_image"`
@@ -68,8 +75,8 @@ type RoomSettings struct {
 	ControlProtection bool `json:"control_protection"`
 	ImplicitControl   bool `json:"implicit_control"`
 
-	UserPass  string `json:"user_pass"`
-	AdminPass string `json:"admin_pass"`
+	UserPass  string `json:"user_pass,omitempty"`
+	AdminPass string `json:"admin_pass,omitempty"`
 
 	Screen        string `json:"screen"`
 	VideoCodec    string `json:"video_codec,omitempty"`
@@ -95,10 +102,18 @@ type RoomSettings struct {
 }
 
 type RoomCopyOptions struct {
-	InheritBrowserData bool `json:"inherit_browser_data"`
+	Name               string      `json:"name,omitempty"`
+	Access             *RoomAccess `json:"access,omitempty"`
+	InheritBrowserData bool        `json:"inherit_browser_data"`
 }
 
 func (settings *RoomSettings) ToEnv(config *config.Room, ports PortSettings) ([]string, error) {
+	if config.TrustedPublicKey != "" && settings.ApiVersion != 3 {
+		return nil, fmt.Errorf("trusted rooms require API v3")
+	}
+	if config.TrustedPublicKey != "" && config.StatsToken == nil {
+		return nil, fmt.Errorf("trusted room statistics signing unavailable")
+	}
 	switch settings.ApiVersion {
 	case 2:
 		return settings.toEnvV2(config, ports), nil
@@ -175,6 +190,7 @@ type RoomManager interface {
 	ExportAsDockerCompose(ctx context.Context) ([]byte, error)
 
 	Create(ctx context.Context, settings RoomSettings) (string, error)
+	ValidateRecreate(ctx context.Context, settings RoomSettings) error
 	Copy(ctx context.Context, id string, options RoomCopyOptions) (*RoomEntry, error)
 	GetEntry(ctx context.Context, id string) (*RoomEntry, error)
 	GetEntryByName(ctx context.Context, name string) (*RoomEntry, error)

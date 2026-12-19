@@ -1,6 +1,7 @@
 package neko_rooms
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/m1k1o/neko-rooms/internal/api"
 	"github.com/m1k1o/neko-rooms/internal/config"
+	"github.com/m1k1o/neko-rooms/internal/gateway"
 	"github.com/m1k1o/neko-rooms/internal/proxy"
 	"github.com/m1k1o/neko-rooms/internal/pull"
 	"github.com/m1k1o/neko-rooms/internal/room"
@@ -107,6 +109,7 @@ type MainCtx struct {
 	Version *Version
 	Configs *Configs
 
+	cancel        context.CancelFunc
 	logger        zerolog.Logger
 	roomManager   *room.RoomManagerCtx
 	pullManager   *pull.PullManagerCtx
@@ -136,6 +139,13 @@ func (main *MainCtx) Start() {
 		client,
 		main.Configs.Room,
 	)
+	ctx, cancel := context.WithCancel(context.Background())
+	main.cancel = cancel
+	gate, err := gateway.New(ctx, main.Configs.Room, main.Configs.Server, main.roomManager)
+	if err != nil {
+		cancel()
+		main.logger.Fatal().Err(err).Msg("cannot initialize OIDC")
+	}
 	main.roomManager.EventsLoopStart()
 
 	main.pullManager = pull.New(
@@ -152,6 +162,8 @@ func (main *MainCtx) Start() {
 		main.roomManager,
 		main.Configs.Room.WaitEnabled,
 	)
+	main.apiManager.Gateway = gate
+	main.proxyManager.Gateway = gate
 	main.proxyManager.Start()
 
 	main.serverManager = server.New(
@@ -160,10 +172,14 @@ func (main *MainCtx) Start() {
 		main.Configs.Server,
 		main.proxyManager,
 	)
+	if gate != nil {
+		main.serverManager.EnablePortal(gate)
+	}
 	main.serverManager.Start()
 }
 
 func (main *MainCtx) Shutdown() {
+	main.cancel()
 	var err error
 
 	err = main.serverManager.Shutdown()

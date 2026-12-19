@@ -21,6 +21,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/m1k1o/neko-rooms/internal/config"
+	"github.com/m1k1o/neko-rooms/internal/gateway"
 	"github.com/m1k1o/neko-rooms/internal/types"
 )
 
@@ -261,6 +262,11 @@ func New(ApiManager types.ApiManager, roomConfig *config.Room, config *config.Se
 		},
 		config: config,
 	}
+}
+
+func (s *ServerManagerCtx) EnablePortal(g *gateway.Gateway) {
+	g.Mount(s.router, s.config.Admin.Static)
+	s.server.Handler = g.Protect(s.router)
 }
 
 func (s *ServerManagerCtx) Start() {

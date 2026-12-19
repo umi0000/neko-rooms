@@ -1,6 +1,9 @@
 package types
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"slices"
 	"strconv"
@@ -31,6 +34,8 @@ var blacklistedEnvsV3 = []string{
 	"NEKO_SERVER_PROXY",
 	"NEKO_SESSION_API_TOKEN",
 	"NEKO_MEMBER_PROVIDER",
+	"NEKO_MEMBER_TRUSTED_PUBLIC_KEY",
+	"NEKO_MEMBER_TRUSTED_AUDIENCE",
 	"NEKO_WEBRTC_EPR",
 	"NEKO_WEBRTC_UDPMUX",
 	"NEKO_WEBRTC_TCPMUX",
@@ -44,13 +49,30 @@ func (settings *RoomSettings) toEnvV3(config *config.Room, ports PortSettings) [
 		"NEKO_WEBRTC_ICELITE=true",
 		"NEKO_SERVER_PROXY=true",
 
-		// from settings
-		"NEKO_MEMBER_PROVIDER=multiuser",
-		fmt.Sprintf("NEKO_MEMBER_MULTIUSER_USER_PASSWORD=%s", settings.UserPass),
-		fmt.Sprintf("NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD=%s", settings.AdminPass),
-		fmt.Sprintf("NEKO_SESSION_API_TOKEN=%s", settings.AdminPass), // TODO: should be random and saved somewhere
 		fmt.Sprintf("NEKO_DESKTOP_SCREEN=%s", settings.Screen),
 		//fmt.Sprintf("NEKO_MAX_FPS=%d", settings.VideoMaxFPS), // TODO: not supported yet
+	}
+
+	if config.TrustedPublicKey != "" {
+		audience := rand.Text()
+		// The Chromium user can inspect the server process environment. Give
+		// the room only a verifier, never the manager's stats credential.
+		digest := sha256.Sum256([]byte(config.StatsToken(audience)))
+		env = append(env,
+			"NEKO_MEMBER_PROVIDER=trusted",
+			"NEKO_MEMBER_TRUSTED_PUBLIC_KEY="+config.TrustedPublicKey,
+			"NEKO_MEMBER_TRUSTED_AUDIENCE="+audience,
+			"NEKO_LEGACY=false",
+			"NEKO_SESSION_COOKIE_ENABLED=false",
+			"NEKO_SESSION_API_TOKEN="+base64.RawURLEncoding.EncodeToString(digest[:]),
+		)
+	} else {
+		env = append(env,
+			"NEKO_MEMBER_PROVIDER=multiuser",
+			"NEKO_MEMBER_MULTIUSER_USER_PASSWORD="+settings.UserPass,
+			"NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD="+settings.AdminPass,
+			"NEKO_SESSION_API_TOKEN="+settings.AdminPass,
+		)
 	}
 
 	if config.Mux {
@@ -110,12 +132,25 @@ func (settings *RoomSettings) toEnvV3(config *config.Room, ports PortSettings) [
 	}
 
 	for key, val := range settings.Envs {
+		if config.TrustedPublicKey != "" && !TrustedRoomEnv(key) {
+			continue
+		}
 		if !slices.Contains(blacklistedEnvsV3, key) {
 			env = append(env, fmt.Sprintf("%s=%s", key, val))
 		}
 	}
 
 	return env
+}
+
+// TrustedRoomEnv limits custom overrides to media, transport and locale settings.
+// In particular neither the member provider nor the process launch can be overridden.
+func TrustedRoomEnv(key string) bool {
+	if strings.ContainsAny(key, "=\x00") {
+		return false
+	}
+	return key == "TZ" || key == "LANG" || strings.HasPrefix(key, "NEKO_CAPTURE_") ||
+		strings.HasPrefix(key, "NEKO_DESKTOP_") || strings.HasPrefix(key, "NEKO_WEBRTC_")
 }
 
 func (settings *RoomSettings) fromEnvV3(envs []string) error {

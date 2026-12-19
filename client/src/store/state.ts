@@ -36,10 +36,6 @@ export const state = {
     // eslint-disable-next-line
     max_connections: 10,
     // eslint-disable-next-line
-    user_pass: '',
-    // eslint-disable-next-line
-    admin_pass: '',
-    // eslint-disable-next-line
     control_protection: false,
     // eslint-disable-next-line
     implicit_control: false,

@@ -13,6 +13,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/m1k1o/neko-rooms/internal/config"
+	"github.com/m1k1o/neko-rooms/internal/gateway"
 	"github.com/m1k1o/neko-rooms/internal/room"
 	"github.com/m1k1o/neko-rooms/internal/types"
 )
@@ -34,6 +36,11 @@ func (manager *ApiManagerCtx) roomsList(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
+	}
+	if manager.Gateway != nil {
+		for i := range response {
+			manager.Gateway.Describe(&response[i])
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -64,6 +71,10 @@ func (manager *ApiManagerCtx) roomCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if err := gateway.Validate(request.Access); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
 	ID, err := manager.rooms.Create(r.Context(), request)
 	if err != nil {
 		manager.logger.Error().Err(err).Msg("create: failed to create room")
@@ -84,6 +95,9 @@ func (manager *ApiManagerCtx) roomCreate(w http.ResponseWriter, r *http.Request)
 		manager.logger.Error().Err(err).Msg("create: failed to get room entry")
 		http.Error(w, err.Error(), 500)
 		return
+	}
+	if manager.Gateway != nil {
+		manager.Gateway.Describe(response)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -108,10 +122,14 @@ func (manager *ApiManagerCtx) roomCopy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var options *types.RoomCopyOptions
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&options); err != nil || options == nil || decoder.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid room copy options", http.StatusBadRequest)
+		return
+	}
+	if err := gateway.Validate(options.Access); err != nil {
+		http.Error(w, err.Error(), 400)
 		return
 	}
 	if options.InheritBrowserData && !types.HasAdminAuth(r.Context()) {
@@ -129,6 +147,9 @@ func (manager *ApiManagerCtx) roomCopy(w http.ResponseWriter, r *http.Request) {
 		manager.logger.Error().Err(err).Msg("copy: failed to copy room")
 		http.Error(w, "failed to copy room; check the server logs", http.StatusInternalServerError)
 	default:
+		if manager.Gateway != nil {
+			manager.Gateway.Describe(response)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(response)
@@ -172,9 +193,29 @@ func (manager *ApiManagerCtx) roomRecreate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	previous := *settings
 	// optional settings payload
 	if err := json.NewDecoder(r.Body).Decode(&settings); err != nil && !errors.Is(err, io.EOF) {
 		http.Error(w, err.Error(), 400)
+		return
+	}
+
+	if settings == nil {
+		http.Error(w, "invalid room settings", 400)
+		return
+	}
+	settings.AccessID = previous.AccessID
+	if manager.Gateway != nil {
+		if previous.AccessID == "" && settings.NekoImage == config.TrustedImage {
+			settings.ApiVersion = 3
+		}
+		if err := gateway.Validate(settings.Access); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+	}
+	if err := manager.rooms.ValidateRecreate(r.Context(), *settings); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 
@@ -205,6 +246,9 @@ func (manager *ApiManagerCtx) roomRecreate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	if manager.Gateway != nil {
+		manager.Gateway.Describe(response)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
@@ -221,6 +265,9 @@ func (manager *ApiManagerCtx) roomGetEntry(w http.ResponseWriter, r *http.Reques
 			http.Error(w, err.Error(), 500)
 		}
 		return
+	}
+	if manager.Gateway != nil {
+		manager.Gateway.Describe(response)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -283,6 +330,15 @@ func (manager *ApiManagerCtx) roomGenericAction(action func(ctx context.Context,
 	return func(w http.ResponseWriter, r *http.Request) {
 		roomId := chi.URLParam(r, "roomId")
 
+		var deleted *types.RoomEntry
+		if manager.Gateway != nil && r.Method == http.MethodDelete {
+			var err error
+			deleted, err = manager.rooms.GetEntry(r.Context(), roomId)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+		}
 		err := action(r.Context(), roomId)
 		if err != nil {
 			if errors.Is(err, types.ErrRoomNotFound) {
@@ -293,6 +349,9 @@ func (manager *ApiManagerCtx) roomGenericAction(action func(ctx context.Context,
 			return
 		}
 
+		if deleted != nil {
+			manager.Gateway.Removed(deleted)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

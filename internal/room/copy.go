@@ -17,7 +17,9 @@ import (
 	"github.com/containerd/errdefs"
 	dockerContainer "github.com/docker/docker/api/types/container"
 	dockerMount "github.com/docker/docker/api/types/mount"
+	dockerNames "github.com/docker/docker/daemon/names"
 
+	"github.com/m1k1o/neko-rooms/internal/config"
 	"github.com/m1k1o/neko-rooms/internal/types"
 	"github.com/m1k1o/neko-rooms/internal/utils"
 )
@@ -32,7 +34,14 @@ const (
 func (manager *RoomManagerCtx) copySupported(image string) bool {
 	repository, _, _ := strings.Cut(image, "@")
 	repository, _, _ = strings.Cut(repository, ":")
-	return repository == chromiumImage && slices.Contains(manager.config.NekoImages, image)
+	if image != config.TrustedImage && repository != chromiumImage {
+		return false
+	}
+	if manager.config.TrustedPublicKey != "" {
+		// Legacy Chromium can supply a profile, never the executable image.
+		image = config.TrustedImage
+	}
+	return slices.Contains(manager.config.NekoImages, image)
 }
 
 func copyUnavailable(reason string) error {
@@ -58,8 +67,30 @@ func (manager *RoomManagerCtx) Copy(ctx context.Context, id string, options type
 	if options.InheritBrowserData && !manager.config.StorageEnabled {
 		return nil, copyUnavailable("browser data inheritance requires room storage")
 	}
+	name := options.Name
+	if name == "" {
+		name = "copy-" + strings.ToLower(rand.Text())
+	}
+	if !dockerNames.RestrictedNamePattern.MatchString(name) {
+		return nil, copyUnavailable("invalid room name")
+	}
+
+	// Serialize name checks, file staging and cleanup with all other room creations.
+	manager.createMu.Lock()
+	defer manager.createMu.Unlock()
+
 	source, err := manager.inspectContainer(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	migrate := manager.config.TrustedPublicKey != "" && source.Config.Labels[accessIDLabel] == "" &&
+		envValue(source.Config.Env, "NEKO_MEMBER_PROVIDER") != "trusted"
+	if !migrate {
+		if err := manager.validateStart(ctx, source); err != nil {
+			return nil, copyUnavailable(err.Error())
+		}
+	}
+	if err := manager.checkCopyDestination(ctx, name, source.Config.Labels); err != nil {
 		return nil, err
 	}
 	settings, err := manager.settingsFromContainer(source)
@@ -67,9 +98,17 @@ func (manager *RoomManagerCtx) Copy(ctx context.Context, id string, options type
 		return nil, err
 	}
 	if !manager.copySupported(settings.NekoImage) {
-		return nil, copyUnavailable("copying requires a configured official Neko Chromium image")
+		return nil, copyUnavailable("copying requires a supported Chromium image")
 	}
 
+	image := source.Image
+	if migrate {
+		settings.NekoImage, settings.ApiVersion = config.TrustedImage, 3
+		image, err = manager.prepareImage(ctx, settings, "")
+		if err != nil {
+			return nil, copyUnavailable(err.Error())
+		}
+	}
 	storage := manager.config.StorageInternal
 	policySnapshot, err := copyPolicyMounts(settings, storage)
 	if err != nil {
@@ -79,9 +118,12 @@ func (manager *RoomManagerCtx) Copy(ctx context.Context, id string, options type
 	if options.InheritBrowserData && !profileSupported {
 		return nil, copyUnavailable("the Chromium profile must be in the container or mounted directly from private room storage")
 	}
-	settings.Name = "copy-" + strings.ToLower(rand.Text())
+	settings.Name = name
+	settings.AccessID, settings.Access = "", options.Access
 	settings.Hostname = ""
-	settings.UserPass, settings.AdminPass = rand.Text(), rand.Text()
+	if manager.config.TrustedPublicKey == "" {
+		settings.UserPass, settings.AdminPass = rand.Text(), rand.Text()
+	}
 	// Do not carry launch overrides, additional credentials, or arbitrary data mounts across rooms.
 	settings.Envs = nil
 
@@ -100,7 +142,7 @@ func (manager *RoomManagerCtx) Copy(ctx context.Context, id string, options type
 		})
 	}
 
-	var targetID string
+	var targetID, policyFile string
 	defer func() {
 		if retErr == nil {
 			return
@@ -118,13 +160,25 @@ func (manager *RoomManagerCtx) Copy(ctx context.Context, id string, options type
 		if targetRoot != "" {
 			retErr = errors.Join(retErr, os.RemoveAll(targetRoot))
 		}
-		if settings.BrowserPolicy != nil {
-			policyFile := filepath.Join(storage, templateStoragePath, roomPolicyPath(settings.Name, settings.BrowserPolicy))
+		if policyFile != "" {
 			if err := os.Remove(policyFile); err != nil && !os.IsNotExist(err) {
 				retErr = errors.Join(retErr, err)
 			}
 		}
 	}()
+
+	if policySnapshot != nil {
+		filename := filepath.Join(storage, templateStoragePath, roomPolicyPath(name, settings.BrowserPolicy))
+		file, err := os.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if err != nil {
+			return nil, err
+		}
+		policyFile = filename
+		_, err = file.Write(policySnapshot)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return nil, err
+		}
+	}
 
 	if options.InheritBrowserData {
 		profile := filepath.Join(targetRoot, privateProfile)
@@ -141,7 +195,7 @@ func (manager *RoomManagerCtx) Copy(ctx context.Context, id string, options type
 	// Finish or clean up the new room even if the client disconnects during creation.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	targetID, err = manager.create(finish, *settings, source.Image, policySnapshot)
+	targetID, err = manager.create(finish, *settings, image, policySnapshot != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +203,36 @@ func (manager *RoomManagerCtx) Copy(ctx context.Context, id string, options type
 		return nil, err
 	}
 	return manager.GetEntry(finish, targetID)
+}
+
+func (manager *RoomManagerCtx) checkCopyDestination(ctx context.Context, name string, sourceLabels map[string]string) error {
+	if _, err := manager.client.ContainerInspect(ctx, manager.config.InstanceName+"-"+name); err == nil {
+		return copyUnavailable("room name already in use")
+	} else if !errdefs.IsNotFound(err) {
+		return err
+	}
+	if !manager.config.StorageEnabled {
+		return nil
+	}
+	files := []string{filepath.Join(privateStoragePath, name)}
+	if sourceLabels["m1k1o.neko_rooms.browser_policy"] == "true" {
+		policy := &types.BrowserPolicy{Type: types.BrowserPolicyType(sourceLabels["m1k1o.neko_rooms.browser_policy.type"])}
+		if policy.Type != types.ChromiumBrowserPolicy {
+			return copyUnavailable("unsupported policy type")
+		}
+		files = append(files, filepath.Join(templateStoragePath, roomPolicyPath(name, policy)))
+	}
+	for _, file := range files {
+		if err := manager.checkStoragePath(file); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(filepath.Join(manager.config.StorageInternal, file)); err == nil {
+			return copyUnavailable("room storage already exists")
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Only policy mounts are shared; the generated per-room policy is copied byte for byte.
@@ -212,6 +296,9 @@ func (manager *RoomManagerCtx) snapshotChromium(ctx context.Context, sourceID, p
 		return copyUnavailable("resume or stop the source room before inheriting browser data")
 	}
 	if profileSource != "" {
+		if err := manager.checkBindSource(profileSource); err != nil {
+			return err
+		}
 		containers, err := manager.listContainers(ctx, nil)
 		if err != nil {
 			return err
@@ -228,6 +315,9 @@ func (manager *RoomManagerCtx) snapshotChromium(ctx context.Context, sourceID, p
 		}
 	}
 	if source.State.Running {
+		if manager.config.TrustedPublicKey != "" && source.Config.Labels[accessIDLabel] == "" {
+			return copyUnavailable("stop the legacy room before copying its profile; OIDC cannot restart password rooms")
+		}
 		// Docker may complete a stop even if the client disconnects. Let it finish,
 		// and restart the same source container regardless of the copy result.
 		defer func() {

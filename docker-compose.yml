@@ -15,7 +15,10 @@ services:
       - "NEKO_ROOMS_MUX=true"
       - "NEKO_ROOMS_EPR=59000-59049"
       - "NEKO_ROOMS_NAT1TO1=192.168.0.104" # IP address of your server that is reachable from client
-      - "NEKO_ROOMS_INSTANCE_URL=http://192.168.0.104:1010/" # external URL
+      - "NEKO_ROOMS_INSTANCE_URL=${NEKO_ROOMS_INSTANCE_URL:-http://192.168.0.104:1010/}" # use an HTTPS origin for OIDC
+      - "NEKO_ROOMS_OIDC_ISSUER=${NEKO_ROOMS_OIDC_ISSUER:-}"
+      - "NEKO_ROOMS_OIDC_CLIENT_ID=${NEKO_ROOMS_OIDC_CLIENT_ID:-}"
+      - "NEKO_ROOMS_OIDC_CLIENT_SECRET=${NEKO_ROOMS_OIDC_CLIENT_SECRET:-}"
       - "NEKO_ROOMS_INSTANCE_NETWORK=neko-rooms-net"
       - "NEKO_ROOMS_TRAEFIK_ENABLED=false"
       - "NEKO_ROOMS_PATH_PREFIX=/room/"

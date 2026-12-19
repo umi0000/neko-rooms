@@ -14,7 +14,7 @@
             <v-text-field
               label="Name"
               v-model="data.name"
-              :rules="[ rules.minLen(2), rules.containerNameStart, rules.containerName ]"
+              :rules="[ nameRule ]"
               autocomplete="off"
               :hint="!data.name ? '... using random name' : ''"
               persistent-hint
@@ -29,7 +29,8 @@
           </v-col>
         </v-row>
 
-        <v-row align="center">
+        <RoomAccessEditor v-if="oidc" v-model="access" />
+        <v-row align="center" v-else>
           <v-col>
             <v-text-field
               label="User password"
@@ -547,9 +548,12 @@
 import { Vue, Component, Ref, Watch } from 'vue-property-decorator'
 import { AxiosError } from 'axios'
 import { randomPassword } from '@/utils/random'
+import { roomNameRule } from '@/utils/roomName'
+import RoomAccessEditor from './RoomAccessEditor.vue'
 
 import {
   RoomSettings,
+  RoomAccess,
   BrowserPolicyContent,
   BrowserPolicyExtension,
   BrowserPolicyTypeEnum,
@@ -563,11 +567,13 @@ export type VForm = Vue & {
   reset: () => void;
 }
 
-@Component
+@Component({ components: { RoomAccessEditor } })
 export default class RoomsCreate extends Vue {
   @Ref('form') readonly _form!: VForm
 
   public valid = true
+  public access: RoomAccess = { users: [], admins: [] }
+  public nameRule = roomNameRule
 
   public screen = true
   public extended = false
@@ -594,24 +600,19 @@ export default class RoomsCreate extends Vue {
     required(val: any) {
       return val === null || typeof val === 'undefined' || val === "" ? 'This filed is mandatory.' : true
     },
-    minLen: (min: number) =>
-      (val: string) => 
-        val ? (val.length >= min || 'This field must have atleast ' + min + ' characters') : true,
     onlyPositive(val: number) {
       return val < 0 ? 'Value cannot be negative.' : true
     },
     nonZero(val: string) {
       return val === "0" ? 'Value cannot be zero.' : true
     },
-    containerName(val: string) {
-      return val && !/^[a-zA-Z0-9_.-]+$/.test(val) ? 'Must only contain a-z A-Z 0-9 _ . -' : true
-    },
-    containerNameStart(val: string) {
-      return val && /^[_.-]/.test(val) ? 'Cannot start with _ . -' : true
-    },
     absolutePath(val: string) {
       return val[0] !== "/" ? 'Must be absolute path, starting with /.' : true
     }
+  }
+
+  get oidc(): boolean {
+    return this.$store.state.roomsConfig.oidc_enabled
   }
 
   get nekoImages() {
@@ -698,7 +699,7 @@ export default class RoomsCreate extends Vue {
       this.data.mounts = [ ...(this.data.mounts || []), { type: RoomMountTypeEnum.private, host_path: '/profile', container_path: config.profile }]
     } else {
       // eslint-disable-next-line
-      this.data.mounts = (this.data.mounts || []).filter(({ type, container_path }) => type != RoomMountTypeEnum.private && container_path != config.profile)
+      this.data.mounts = (this.data.mounts || []).filter(({ type, container_path }) => type != RoomMountTypeEnum.private || container_path != config.profile)
     }
   }
 
@@ -755,10 +756,10 @@ export default class RoomsCreate extends Vue {
 
       await this.$store.dispatch(start ? 'ROOMS_CREATE_AND_START' : 'ROOMS_CREATE', {
         ...this.data,
-        // eslint-disable-next-line
-        user_pass: this.data.user_pass || randomPassword(),
-        // eslint-disable-next-line
-        admin_pass: this.data.admin_pass || randomPassword(),
+        ...(this.oidc ? { access: this.access } : {
+          user_pass: this.data.user_pass || randomPassword(),
+          admin_pass: this.data.admin_pass || randomPassword(),
+        }),
         // eslint-disable-next-line
         max_connections: Number(this.data.max_connections), // ignored when uses mux
         // eslint-disable-next-line

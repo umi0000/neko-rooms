@@ -3,6 +3,7 @@ package room
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -64,6 +65,7 @@ type RoomManagerCtx struct {
 
 func (manager *RoomManagerCtx) Config() types.RoomsConfig {
 	return types.RoomsConfig{
+		OIDCEnabled:    manager.config.TrustedPublicKey != "",
 		Connections:    manager.config.EprMax - manager.config.EprMin + 1,
 		NekoImages:     manager.config.NekoImages,
 		StorageEnabled: manager.config.StorageEnabled,
@@ -204,9 +206,17 @@ func (manager *RoomManagerCtx) ExportAsDockerCompose(ctx context.Context) ([]byt
 			service["ports"] = ports
 		}
 
-		// environment variables
-		if len(containerJson.Config.Env) > 0 {
-			service["environment"] = containerJson.Config.Env
+		env := containerJson.Config.Env
+		if manager.config.TrustedPublicKey != "" || containerJson.Config.Labels[accessIDLabel] != "" {
+			env = slices.DeleteFunc(env, func(entry string) bool {
+				key, _, _ := strings.Cut(entry, "=")
+				return key != "NEKO_MEMBER_PROVIDER" && key != "NEKO_MEMBER_TRUSTED_PUBLIC_KEY" &&
+					key != "NEKO_MEMBER_TRUSTED_AUDIENCE" && key != "NEKO_LEGACY" &&
+					key != "NEKO_SESSION_COOKIE_ENABLED" && !types.TrustedRoomEnv(key)
+			})
+		}
+		if len(env) > 0 {
+			service["environment"] = env
 		}
 
 		// volumes
@@ -245,24 +255,55 @@ func (manager *RoomManagerCtx) ExportAsDockerCompose(ctx context.Context) ([]byt
 }
 
 func (manager *RoomManagerCtx) Create(ctx context.Context, settings types.RoomSettings) (string, error) {
-	return manager.create(ctx, settings, "", nil)
-}
-
-func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSettings, pinnedImage string, policySnapshot []byte) (string, error) {
 	manager.createMu.Lock()
 	defer manager.createMu.Unlock()
 
+	image, err := manager.prepareImage(ctx, &settings, "")
+	if err != nil {
+		return "", err
+	}
+	return manager.create(ctx, settings, image, false)
+}
+
+// ValidateRecreate checks the replacement before the API removes the old room.
+func (manager *RoomManagerCtx) ValidateRecreate(ctx context.Context, settings types.RoomSettings) error {
+	if _, err := manager.prepareImage(ctx, &settings, ""); err != nil {
+		return err
+	}
+	for _, mount := range settings.Mounts {
+		if mount.Type == types.MountPublic || mount.Type == types.MountProtected {
+			if err := manager.checkBindSource(mount.HostPath); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (manager *RoomManagerCtx) prepareImage(ctx context.Context, settings *types.RoomSettings, pinnedImage string) (string, error) {
 	if settings.Name != "" && !dockerNames.RestrictedNamePattern.MatchString(settings.Name) {
 		return "", fmt.Errorf("invalid container name, must match %s", dockerNames.RestrictedNameChars)
 	}
-
 	if !slices.Contains(manager.config.NekoImages, settings.NekoImage) {
 		return "", fmt.Errorf("invalid neko image")
+	}
+	if pinnedImage == "" {
+		pinnedImage = settings.NekoImage
+	}
+	if manager.config.TrustedPublicKey != "" {
+		if settings.NekoImage != config.TrustedImage || (settings.ApiVersion != 0 && settings.ApiVersion != 3) {
+			return "", fmt.Errorf("OIDC requires %s with API v3", config.TrustedImage)
+		}
+		settings.ApiVersion = 3
+		return manager.trustedImageID(ctx, pinnedImage)
+	}
+	if settings.AccessID != "" {
+		return "", fmt.Errorf("cannot downgrade a trusted room to password authentication")
 	}
 
 	// if api version is not set, try to detect it
 	if settings.ApiVersion == 0 {
-		inspect, err := manager.client.ImageInspect(ctx, settings.NekoImage)
+		inspect, err := manager.client.ImageInspect(ctx, pinnedImage)
 		if err != nil {
 			return "", err
 		}
@@ -296,7 +337,11 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 		}
 	}
 
-	// TODO: Check if path name exists.
+	return pinnedImage, nil
+}
+
+// Caller holds createMu, including while staging a copy.
+func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSettings, pinnedImage string, policyStaged bool) (string, error) {
 	roomName := settings.Name
 	if roomName == "" {
 		var err error
@@ -437,6 +482,10 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 		}
 
 		key, val := v[0], v[1]
+		if key == accessIDLabel || key == audienceLabel || key == trustedImageLabel ||
+			(manager.config.TrustedPublicKey != "" && strings.HasPrefix(key, "m1k1o.neko_rooms.")) {
+			return "", fmt.Errorf("reserved room label %q", key)
+		}
 		labels[key] = val
 	}
 
@@ -464,29 +513,22 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 			return "", fmt.Errorf("policies cannot be specified, because storage is disabled or unavailable")
 		}
 
-		if policySnapshot == nil {
+		policyPath := roomPolicyPath(roomName, settings.BrowserPolicy)
+		if !policyStaged {
 			policyJSON, err := policies.Generate(settings.BrowserPolicy.Content, settings.BrowserPolicy.Type)
 			if err != nil {
 				return "", err
 			}
-			policySnapshot = []byte(policyJSON)
-		}
-
-		// create policy path (+ also get host path)
-		policyPath := roomPolicyPath(roomName, settings.BrowserPolicy)
-		templateInternalPath := path.Join(manager.config.StorageInternal, templateStoragePath)
-		policyInternalPath := path.Join(templateInternalPath, policyPath)
-
-		// create dir if does not exist
-		if _, err := os.Stat(templateInternalPath); os.IsNotExist(err) {
+			if err := manager.checkStoragePath(path.Join(templateStoragePath, policyPath)); err != nil {
+				return "", err
+			}
+			templateInternalPath := path.Join(manager.config.StorageInternal, templateStoragePath)
 			if err := os.MkdirAll(templateInternalPath, os.ModePerm); err != nil {
 				return "", err
 			}
-		}
-
-		// write policy to file
-		if err := os.WriteFile(policyInternalPath, policySnapshot, 0644); err != nil {
-			return "", err
+			if err := os.WriteFile(path.Join(templateInternalPath, policyPath), []byte(policyJSON), 0644); err != nil {
+				return "", err
+			}
 		}
 
 		// mount policy file
@@ -524,6 +566,9 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 				return "", fmt.Errorf("private mounts cannot be specified, because storage is disabled or unavailable")
 			}
 
+			if err := manager.checkStoragePath(path.Join(privateStoragePath, roomName, hostPath)); err != nil {
+				return "", err
+			}
 			// ensure that target exists with correct permissions
 			internalPath := path.Join(manager.config.StorageInternal, privateStoragePath, roomName, hostPath)
 			if _, err := os.Stat(internalPath); os.IsNotExist(err) {
@@ -543,6 +588,9 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 				return "", fmt.Errorf("template mounts cannot be specified, because storage is disabled or unavailable")
 			}
 
+			if err := manager.checkStoragePath(path.Join(templateStoragePath, hostPath)); err != nil {
+				return "", err
+			}
 			// readonly template data
 			readOnly = true
 
@@ -555,7 +603,7 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 			// public whitelisted mounts
 			var isAllowed = false
 			for _, path := range manager.config.MountsWhitelist {
-				if strings.HasPrefix(hostPath, path) {
+				if withinPath(filepath.Clean(path), hostPath) {
 					isAllowed = true
 					break
 				}
@@ -563,6 +611,9 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 
 			if !isAllowed {
 				return "", fmt.Errorf("mount path is not whitelisted in config")
+			}
+			if err := manager.checkBindSource(hostPath); err != nil {
+				return "", err
 			}
 		default:
 			return "", fmt.Errorf("unknown mount type %q", mount.Type)
@@ -633,8 +684,13 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 		hostname = settings.Hostname
 	}
 
-	if pinnedImage == "" {
-		pinnedImage = settings.NekoImage
+	if manager.config.TrustedPublicKey != "" {
+		id := settings.AccessID
+		if id == "" {
+			id = rand.Text()
+		}
+		labels[accessIDLabel] = id
+		labels[audienceLabel] = envValue(env, "NEKO_MEMBER_TRUSTED_AUDIENCE")
 	}
 	config := &dockerContainer.Config{
 		// Hostname
@@ -706,6 +762,18 @@ func (manager *RoomManagerCtx) create(ctx context.Context, settings types.RoomSe
 		return "", err
 	}
 
+	// A conflicting name must not leave an ACL behind. Docker creates the room
+	// stopped, so commit its permissions before it can be started by the caller.
+	if manager.config.TrustedPublicKey != "" {
+		if err := manager.initAccess(settings, labels[accessIDLabel]); err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if removeErr := manager.client.ContainerRemove(cleanup, container.ID, dockerContainer.RemoveOptions{RemoveVolumes: true, Force: true}); removeErr != nil {
+				return "", fmt.Errorf("save access: %w; cleanup: %v", err, removeErr)
+			}
+			return "", err
+		}
+	}
 	return container.ID[:12], nil
 }
 
@@ -817,6 +885,9 @@ func (manager *RoomManagerCtx) settingsFromContainer(container *dockerContainer.
 
 		// TODO: Refactor.
 		if policyMount != nil && policyMount.Type == types.MountTemplate {
+			if err := manager.checkStoragePath(path.Join(templateStoragePath, policyMount.HostPath)); err != nil {
+				return nil, err
+			}
 			templateInternalPath := path.Join(manager.config.StorageInternal, templateStoragePath, policyMount.HostPath)
 			if _, err := os.Stat(templateInternalPath); !os.IsNotExist(err) {
 				if data, err := os.ReadFile(templateInternalPath); err == nil {
@@ -892,6 +963,7 @@ func (manager *RoomManagerCtx) settingsFromContainer(container *dockerContainer.
 
 	settings := types.RoomSettings{
 		ApiVersion:     labels.ApiVersion,
+		AccessID:       container.Config.Labels[accessIDLabel],
 		Name:           labels.Name,
 		NekoImage:      labels.NekoImage,
 		MaxConnections: labels.Epr.Max - labels.Epr.Min + 1,
@@ -908,6 +980,14 @@ func (manager *RoomManagerCtx) settingsFromContainer(container *dockerContainer.
 	}
 
 	err = settings.FromEnv(labels.ApiVersion, container.Config.Env)
+	if manager.config.TrustedPublicKey != "" || settings.AccessID != "" {
+		settings.UserPass, settings.AdminPass = "", ""
+		for key := range settings.Envs {
+			if !types.TrustedRoomEnv(key) {
+				delete(settings.Envs, key)
+			}
+		}
+	}
 	return &settings, err
 }
 
@@ -922,15 +1002,13 @@ func (manager *RoomManagerCtx) GetStats(ctx context.Context, id string) (*types.
 		return nil, err
 	}
 
-	settings := types.RoomSettings{}
-	err = settings.FromEnv(labels.ApiVersion, container.Config.Env)
-	if err != nil {
-		return nil, err
-	}
-
 	var stats types.RoomStats
 	switch labels.ApiVersion {
 	case 2:
+		settings := types.RoomSettings{}
+		if err := settings.FromEnv(labels.ApiVersion, container.Config.Env); err != nil {
+			return nil, err
+		}
 		output, err := manager.containerExec(ctx, id, []string{
 			"wget", "-q", "-O-", "http://127.0.0.1:8080/stats?pwd=" + url.QueryEscape(settings.AdminPass),
 		})
@@ -942,9 +1020,19 @@ func (manager *RoomManagerCtx) GetStats(ctx context.Context, id string) (*types.
 			return nil, err
 		}
 	case 3:
-		output, err := manager.containerExec(ctx, id, []string{
-			"wget", "-q", "-O-", "http://127.0.0.1:8080/api/sessions?token=" + url.QueryEscape(settings.AdminPass),
-		})
+		endpoint := "http://127.0.0.1:8080/api/sessions"
+		var cmd []string
+		if container.Config.Labels[accessIDLabel] != "" {
+			if manager.config.StatsToken == nil {
+				return nil, fmt.Errorf("enable OIDC for trusted room statistics")
+			}
+			token := manager.config.StatsToken(container.Config.Labels[audienceLabel])
+			cmd = []string{"wget", "-q", "-O-", "--header", "Authorization: Bearer " + token, endpoint}
+		} else {
+			token := envValue(container.Config.Env, "NEKO_SESSION_API_TOKEN")
+			cmd = []string{"wget", "-q", "-O-", endpoint + "?token=" + url.QueryEscape(token)}
+		}
+		output, err := manager.containerExec(ctx, id, cmd)
 		if err != nil {
 			return nil, err
 		}
@@ -1015,6 +1103,10 @@ func (manager *RoomManagerCtx) Start(ctx context.Context, id string) error {
 		return err
 	}
 
+	if err := manager.validateStart(ctx, container); err != nil {
+		return err
+	}
+
 	// If paused, we need to unpause the container
 	if container.State.Paused {
 		if err := manager.client.ContainerUnpause(ctx, id); err != nil {
@@ -1048,8 +1140,11 @@ func (manager *RoomManagerCtx) Restart(ctx context.Context, id string) error {
 	manager.lifecycleMu.RLock()
 	defer manager.lifecycleMu.RUnlock()
 
-	_, err := manager.inspectContainer(ctx, id)
+	container, err := manager.inspectContainer(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := manager.validateStart(ctx, container); err != nil {
 		return err
 	}
 

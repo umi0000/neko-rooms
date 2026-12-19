@@ -221,6 +221,7 @@ type copyTestEngine struct {
 	profileSource string
 	exitCode      int
 	sharedWriter  bool
+	trustedImage  bool
 }
 
 func newCopyTestEngine(t *testing.T, state container.ContainerState, privateBind bool) (*RoomManagerCtx, *copyTestEngine) {
@@ -286,12 +287,21 @@ func (e *copyTestEngine) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	defer e.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	operation := strings.TrimPrefix(r.URL.Path, "/v1.51")
+	if strings.HasPrefix(operation, "/containers/rooms-") {
+		if operation == "/containers/rooms-source/json" {
+			json.NewEncoder(w).Encode(e.source)
+		} else {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"message": "not found"})
+		}
+		return
+	}
 	switch operation {
 	case "/containers/" + copySourceID + "/json", "/containers/" + copySourceID[:12] + "/json":
 		json.NewEncoder(w).Encode(e.source)
 	case "/containers/" + copyTargetID[:12] + "/json":
 		json.NewEncoder(w).Encode(container.InspectResponse{
-			ContainerJSONBase: &container.ContainerJSONBase{ID: copyTargetID, State: &container.State{}},
+			ContainerJSONBase: &container.ContainerJSONBase{ID: copyTargetID, Image: copyImageID, State: &container.State{}, HostConfig: e.target.HostConfig},
 			Config:            &e.target.Config,
 		})
 	case "/containers/json":
@@ -304,6 +314,12 @@ func (e *copyTestEngine) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			entries = append(entries, container.Summary{ID: "other-room", Mounts: []container.MountPoint{{Source: e.profileSource, RW: true}}})
 		}
 		json.NewEncoder(w).Encode(entries)
+	case "/images/" + copyImageID + "/json", "/images/" + config.TrustedImage + "/json":
+		labels := map[string]string{}
+		if e.trustedImage {
+			labels[trustedImageLabel] = "1"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"Id": copyImageID, "Config": map[string]any{"Labels": labels}})
 	case "/images/" + copyImageTag + "/json":
 		json.NewEncoder(w).Encode(map[string]string{"Id": "sha256:newer-tag-image-id"})
 	case "/containers/" + copySourceID + "/stop":

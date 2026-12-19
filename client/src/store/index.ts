@@ -3,6 +3,8 @@ import Vuex, { ActionContext } from 'vuex'
 
 import {
   Configuration,
+  AccessSettings,
+  RoomAccess,
   RoomsConfig,
   ConfigApi,
   RoomEntry,
@@ -77,6 +79,16 @@ export default new Vuex.Store({
     },
   },
   actions: {
+    async ACCESS_GET() {
+      return (await configApi.accessGet()).data
+    },
+    async ACCESS_SET(_: ActionContext<State, State>, settings: AccessSettings) {
+      return (await configApi.accessSet(settings)).data
+    },
+    async ROOMS_ACCESS_SET({ commit }: ActionContext<State, State>, { roomId, access }: { roomId: string; access: RoomAccess }) {
+      const res = await roomsApi.roomAccessSet(roomId, access)
+      commit('ROOMS_PUT', { id: roomId, access: res.data })
+    },
     async ROOMS_CONFIG({ commit }: ActionContext<State, State>) {
       const res = await configApi.roomsConfig()
       commit('ROOMS_CONFIG_SET', res.data);

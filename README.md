@@ -57,6 +57,49 @@ docker-compose pull
 docker-compose up -d
 ```
 
+### Keycloak for Chromium rooms (optional)
+
+The management page and `/api` still use the administrator username and password.
+For Keycloak access, use the built-in room proxy (`/room/`), enable storage, and
+build the trusted drag-and-drop Chromium image as `neko-new/chromium:drag-drop`.
+An older image with the same tag will not work. Keep room HTTP ports private.
+Serve the application over HTTPS, preserving the public Host and WebSocket upgrades.
+
+Create a confidential OpenID Connect client with Standard Flow and PKCE S256.
+Register `https://rooms.example.com/auth/callback`, the post-logout redirect
+`https://rooms.example.com/user/` and the back-channel logout URL
+`https://rooms.example.com/auth/backchannel-logout`. Include `preferred_username`
+in the ID token. For group grants, add a Group Membership mapper with full paths
+to the `groups` ID token claim in a default client scope. Keep usernames unique
+and non-editable; remove grants before reassigning names.
+
+Add these settings to the existing `.env` (replace the example origin and issuer):
+
+```dotenv
+NEKO_ROOMS_INSTANCE_URL=https://rooms.example.com/
+NEKO_ROOMS_OIDC_ISSUER=https://sso.example.com/realms/neko
+NEKO_ROOMS_OIDC_CLIENT_ID=neko-rooms
+NEKO_ROOMS_OIDC_CLIENT_SECRET=your-client-secret
+```
+
+Use one manager instance per storage directory. Back up `/data/.auth` privately
+with the room data: it contains the generated signing key and room permissions.
+Do not mount it in a room. Leaving all three OIDC settings empty keeps legacy
+password mode. Partial settings or failed issuer discovery prevent startup.
+
+- Administrators: use **Access** to grant access by exact Keycloak username or
+  full group path (one per line). Room admins can enter and moderate the room,
+  but cannot manage the platform. Empty lists deny all Keycloak users. Use
+  **Open** from the management page to enter as the management administrator.
+- Users: open `/user/` or a shared `/room/<name>/` URL. Self-service creation
+  is disabled by default. **Allow Keycloak users to create rooms** permits
+  fresh Chromium rooms only, with the creator initially listed as a room user.
+- Existing password rooms are not automatically converted. Stop a legacy
+  Chromium room cleanly, then use **Copy room**, choose a new name, select
+  **Inherit browser data** if needed, and set the new access lists. Inherited
+  profiles may include active website logins. Copying a running trusted profile
+  temporarily disconnects the source while it is stopped for the snapshot.
+
 ### Enable storage
 
 You might have encountered this error:

@@ -9,16 +9,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/m1k1o/neko-rooms/internal/gateway"
 	"github.com/m1k1o/neko-rooms/internal/room"
 	"github.com/m1k1o/neko-rooms/internal/types"
 	"github.com/m1k1o/neko-rooms/pkg/prefix"
 )
 
 type entry struct {
+	target  gateway.Room
 	id      string
 	running bool
 	ready   bool
@@ -32,10 +35,11 @@ type wait struct {
 }
 
 type ProxyManagerCtx struct {
-	logger zerolog.Logger
-	mu     sync.RWMutex
-	ctx    context.Context
-	cancel func()
+	Gateway *gateway.Gateway
+	logger  zerolog.Logger
+	mu      sync.RWMutex
+	ctx     context.Context
+	cancel  func()
 
 	waitMu      sync.RWMutex
 	waitChans   map[string]*wait
@@ -82,6 +86,10 @@ func (p *ProxyManagerCtx) Start() {
 				}
 
 				host := msg.ID + ":" + port
+				target := gateway.RoomFromLabels(msg.ContainerLabels, host)
+				if p.Gateway != nil && msg.Action != types.RoomEventReady {
+					p.Gateway.Forget(target.Audience)
+				}
 
 				p.logger.Info().
 					Str("action", string(msg.Action)).
@@ -105,17 +113,20 @@ func (p *ProxyManagerCtx) Start() {
 				case types.RoomEventCreated:
 					p.handlers.Insert(path, &entry{
 						id:      msg.ID,
+						target:  target,
 						running: false,
 					})
 				case types.RoomEventStarted:
 					p.handlers.Insert(path, &entry{
 						id:      msg.ID,
+						target:  target,
 						running: true,
 						ready:   false,
 					})
 				case types.RoomEventReady:
 					e := &entry{
 						id:      msg.ID,
+						target:  target,
 						running: true,
 						ready:   true,
 					}
@@ -129,11 +140,13 @@ func (p *ProxyManagerCtx) Start() {
 				case types.RoomEventStopped:
 					p.handlers.Insert(path, &entry{
 						id:      msg.ID,
+						target:  target,
 						running: false,
 					})
 				case types.RoomEventPaused:
 					p.handlers.Insert(path, &entry{
 						id:      msg.ID,
+						target:  target,
 						running: false,
 						paused:  true,
 					})
@@ -172,6 +185,7 @@ func (p *ProxyManagerCtx) Refresh() error {
 
 		entry := &entry{
 			id:      room.ID,
+			target:  gateway.RoomFromLabels(room.ContainerLabels, host),
 			running: room.Running,
 			ready:   room.IsReady,
 			paused:  room.Paused,
@@ -207,11 +221,21 @@ func (p *ProxyManagerCtx) parseLabels(labels map[string]string) (enabled bool, p
 	return
 }
 
+var roomTransport = &http.Transport{IdleConnTimeout: time.Minute}
+
 func (p *ProxyManagerCtx) newProxyHandler(prefix, host string) http.Handler {
-	handler := httputil.NewSingleHostReverseProxy(&url.URL{
-		Scheme: "http",
-		Host:   host,
-	})
+	target := &url.URL{Scheme: "http", Host: host}
+	handler := httputil.NewSingleHostReverseProxy(target)
+	if p.Gateway != nil {
+		handler.Director = nil
+		handler.Rewrite = func(req *httputil.ProxyRequest) {
+			req.SetURL(target)
+			req.Out.Host = req.In.Host
+			p.Gateway.Rewrite(req.Out)
+		}
+		handler.ModifyResponse = p.Gateway.Response
+		handler.Transport = roomTransport
+	}
 	handler.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		p.logger.Err(err).Str("prefix", prefix).Msg("proxy error")
 		http.Error(w, "unable to connect to room", http.StatusBadGateway)
@@ -260,6 +284,21 @@ func (p *ProxyManagerCtx) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.RLock()
 	proxy, prefix, ok := p.handlers.Match(cleanPath)
 	p.mu.RUnlock()
+	if p.Gateway != nil {
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		p.Gateway.ServeRoom(w, r, proxy.target, prefix, proxy.running && proxy.ready, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p.serve(w, r, cleanPath, proxy, prefix)
+		}))
+		return
+	}
+	p.serve(w, r, cleanPath, proxy, prefix)
+}
+
+func (p *ProxyManagerCtx) serve(w http.ResponseWriter, r *http.Request, cleanPath string, proxy *entry, prefix string) {
+	ok := proxy != nil
 
 	// if room is not ready
 	if !ok || !proxy.running || !proxy.ready {

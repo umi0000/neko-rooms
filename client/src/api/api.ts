@@ -26,6 +26,19 @@ import { BASE_PATH, COLLECTION_FORMATS, BaseAPI, RequiredError, operationServerM
 /**
  * 
  * @export
+ * @interface AccessSettings
+ */
+export interface AccessSettings {
+    /**
+     * Allow Keycloak users to create new rooms in the user portal.
+     * @type {boolean}
+     * @memberof AccessSettings
+     */
+    'allow_create': boolean;
+}
+/**
+ * 
+ * @export
  * @interface BrowserPolicy
  */
 export interface BrowserPolicy {
@@ -213,11 +226,42 @@ export interface PullStatus {
     'finished'?: string;
 }
 /**
+ * OIDC only. Entries match an exact Keycloak preferred_username or full group path starting with /. Room admins can also enter. Empty lists grant no Keycloak users access. Management administrators authenticate separately. 
+ * @export
+ * @interface RoomAccess
+ */
+export interface RoomAccess {
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof RoomAccess
+     */
+    'users': Array<string>;
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof RoomAccess
+     */
+    'admins': Array<string>;
+}
+/**
  * 
  * @export
  * @interface RoomCopyOptions
  */
 export interface RoomCopyOptions {
+    /**
+     * New room name. Omit for a generated name.
+     * @type {string}
+     * @memberof RoomCopyOptions
+     */
+    'name'?: string;
+    /**
+     * 
+     * @type {RoomAccess}
+     * @memberof RoomCopyOptions
+     */
+    'access'?: RoomAccess;
     /**
      * 
      * @type {boolean}
@@ -226,29 +270,35 @@ export interface RoomCopyOptions {
     'inherit_browser_data'?: boolean;
 }
 /**
- * 
+ * In OIDC admin responses, only migrated rooms include access. The user portal never returns access.
  * @export
  * @interface RoomEntry
  */
 export interface RoomEntry {
     /**
      * 
-     * @type {string}
+     * @type {RoomAccess}
      * @memberof RoomEntry
      */
-    'id'?: string;
+    'access'?: RoomAccess;
     /**
      * 
      * @type {string}
      * @memberof RoomEntry
      */
-    'url'?: string;
+    'id': string;
     /**
      * 
      * @type {string}
      * @memberof RoomEntry
      */
-    'name'?: string;
+    'url': string;
+    /**
+     * 
+     * @type {string}
+     * @memberof RoomEntry
+     */
+    'name': string;
     /**
      * 
      * @type {string}
@@ -262,7 +312,7 @@ export interface RoomEntry {
      */
     'is_outdated'?: boolean;
     /**
-     * The room uses a configured official Neko Chromium image.
+     * The room uses a supported Chromium image, including neko-new/chromium:drag-drop.
      * @type {boolean}
      * @memberof RoomEntry
      */
@@ -426,6 +476,12 @@ export interface RoomResources {
  */
 export interface RoomSettings {
     /**
+     * 
+     * @type {RoomAccess}
+     * @memberof RoomSettings
+     */
+    'access'?: RoomAccess;
+    /**
      * if not set, version is taken from neko_image
      * @type {number}
      * @memberof RoomSettings
@@ -450,13 +506,13 @@ export interface RoomSettings {
      */
     'max_connections'?: number;
     /**
-     * 
+     * Only for rooms without OIDC.
      * @type {string}
      * @memberof RoomSettings
      */
     'user_pass'?: string;
     /**
-     * 
+     * Only for rooms without OIDC.
      * @type {string}
      * @memberof RoomSettings
      */
@@ -673,6 +729,50 @@ export interface RoomsConfig {
      * @memberof RoomsConfig
      */
     'browser_data_copy_enabled'?: boolean;
+    /**
+     * Room access uses Keycloak instead of room passwords.
+     * @type {boolean}
+     * @memberof RoomsConfig
+     */
+    'oidc_enabled'?: boolean;
+}
+/**
+ * 
+ * @export
+ * @interface UserPortal
+ */
+export interface UserPortal {
+    /**
+     * 
+     * @type {string}
+     * @memberof UserPortal
+     */
+    'username': string;
+    /**
+     * 
+     * @type {boolean}
+     * @memberof UserPortal
+     */
+    'allow_create': boolean;
+    /**
+     * 
+     * @type {Array<RoomEntry>}
+     * @memberof UserPortal
+     */
+    'rooms': Array<RoomEntry>;
+}
+/**
+ * 
+ * @export
+ * @interface UserRoomSettings
+ */
+export interface UserRoomSettings {
+    /**
+     * 
+     * @type {string}
+     * @memberof UserRoomSettings
+     */
+    'name': string;
 }
 
 /**
@@ -681,6 +781,72 @@ export interface RoomsConfig {
  */
 export const ConfigApiAxiosParamCreator = function (configuration?: Configuration) {
     return {
+        /**
+         * 
+         * @summary Get OIDC portal permissions
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        accessGet: async (options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            const localVarPath = `/api/access`;
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'GET', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * 
+         * @summary Set OIDC portal permissions
+         * @param {AccessSettings} accessSettings 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        accessSet: async (accessSettings: AccessSettings, options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            // verify required parameter 'accessSettings' is not null or undefined
+            assertParamExists('accessSet', 'accessSettings', accessSettings)
+            const localVarPath = `/api/access`;
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'PUT', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            localVarHeaderParameter['Content-Type'] = 'application/json';
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+            localVarRequestOptions.data = serializeDataIfNeeded(accessSettings, localVarRequestOptions, configuration)
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
         /**
          * 
          * @summary Get rooms config
@@ -723,6 +889,31 @@ export const ConfigApiFp = function(configuration?: Configuration) {
     return {
         /**
          * 
+         * @summary Get OIDC portal permissions
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async accessGet(options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<AccessSettings>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.accessGet(options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['ConfigApi.accessGet']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * 
+         * @summary Set OIDC portal permissions
+         * @param {AccessSettings} accessSettings 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async accessSet(accessSettings: AccessSettings, options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<AccessSettings>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.accessSet(accessSettings, options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['ConfigApi.accessSet']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * 
          * @summary Get rooms config
          * @param {*} [options] Override http request option.
          * @throws {RequiredError}
@@ -745,6 +936,25 @@ export const ConfigApiFactory = function (configuration?: Configuration, basePat
     return {
         /**
          * 
+         * @summary Get OIDC portal permissions
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        accessGet(options?: RawAxiosRequestConfig): AxiosPromise<AccessSettings> {
+            return localVarFp.accessGet(options).then((request) => request(axios, basePath));
+        },
+        /**
+         * 
+         * @summary Set OIDC portal permissions
+         * @param {AccessSettings} accessSettings 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        accessSet(accessSettings: AccessSettings, options?: RawAxiosRequestConfig): AxiosPromise<AccessSettings> {
+            return localVarFp.accessSet(accessSettings, options).then((request) => request(axios, basePath));
+        },
+        /**
+         * 
          * @summary Get rooms config
          * @param {*} [options] Override http request option.
          * @throws {RequiredError}
@@ -762,6 +972,29 @@ export const ConfigApiFactory = function (configuration?: Configuration, basePat
  * @extends {BaseAPI}
  */
 export class ConfigApi extends BaseAPI {
+    /**
+     * 
+     * @summary Get OIDC portal permissions
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ConfigApi
+     */
+    public accessGet(options?: RawAxiosRequestConfig) {
+        return ConfigApiFp(this.configuration).accessGet(options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * 
+     * @summary Set OIDC portal permissions
+     * @param {AccessSettings} accessSettings 
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof ConfigApi
+     */
+    public accessSet(accessSettings: AccessSettings, options?: RawAxiosRequestConfig) {
+        return ConfigApiFp(this.configuration).accessSet(accessSettings, options).then((request) => request(this.axios, this.basePath));
+    }
+
     /**
      * 
      * @summary Get rooms config
@@ -1109,7 +1342,47 @@ export const RoomsApiAxiosParamCreator = function (configuration?: Configuration
             };
         },
         /**
-         * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+         * 
+         * @summary Replace the Keycloak access lists of an existing room
+         * @param {string} roomId 
+         * @param {RoomAccess} roomAccess 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        roomAccessSet: async (roomId: string, roomAccess: RoomAccess, options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            // verify required parameter 'roomId' is not null or undefined
+            assertParamExists('roomAccessSet', 'roomId', roomId)
+            // verify required parameter 'roomAccess' is not null or undefined
+            assertParamExists('roomAccessSet', 'roomAccess', roomAccess)
+            const localVarPath = `/api/rooms/{roomId}/access`
+                .replace(`{${"roomId"}}`, encodeURIComponent(String(roomId)));
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'PUT', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            localVarHeaderParameter['Content-Type'] = 'application/json';
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+            localVarRequestOptions.data = serializeDataIfNeeded(roomAccess, localVarRequestOptions, configuration)
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * Create a separate room from the source image version and settings. In OIDC mode, copying legacy Chromium migrates to the trusted image. Stop a legacy source before inheriting its browser data. Permissions are never inherited. Supply new access lists in OIDC mode; otherwise the copy gets fresh passwords. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. For non-migration copies, a running source is stopped for the snapshot and restarted before the copy starts. 
          * @summary Copy and start a Neko Chromium room
          * @param {string} roomId 
          * @param {RoomCopyOptions} roomCopyOptions 
@@ -1149,7 +1422,7 @@ export const RoomsApiAxiosParamCreator = function (configuration?: Configuration
             };
         },
         /**
-         * 
+         * In OIDC mode use neko-new/chromium:drag-drop and access instead of room passwords.
          * @summary Create new room
          * @param {RoomSettings} roomSettings 
          * @param {boolean} [start] 
@@ -1183,6 +1456,40 @@ export const RoomsApiAxiosParamCreator = function (configuration?: Configuration
             let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
             localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
             localVarRequestOptions.data = serializeDataIfNeeded(roomSettings, localVarRequestOptions, configuration)
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * Submit a same-origin browser form under the admin path prefix. Share the room URL instead of this endpoint.
+         * @summary Enter an OIDC room as the management administrator
+         * @param {string} roomId 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        roomEnter: async (roomId: string, options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            // verify required parameter 'roomId' is not null or undefined
+            assertParamExists('roomEnter', 'roomId', roomId)
+            const localVarPath = `/api/rooms/{roomId}/enter`
+                .replace(`{${"roomId"}}`, encodeURIComponent(String(roomId)));
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'POST', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
 
             return {
                 url: toPathString(localVarUrlObj),
@@ -1600,7 +1907,21 @@ export const RoomsApiFp = function(configuration?: Configuration) {
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
-         * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+         * 
+         * @summary Replace the Keycloak access lists of an existing room
+         * @param {string} roomId 
+         * @param {RoomAccess} roomAccess 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async roomAccessSet(roomId: string, roomAccess: RoomAccess, options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<RoomAccess>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.roomAccessSet(roomId, roomAccess, options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['RoomsApi.roomAccessSet']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * Create a separate room from the source image version and settings. In OIDC mode, copying legacy Chromium migrates to the trusted image. Stop a legacy source before inheriting its browser data. Permissions are never inherited. Supply new access lists in OIDC mode; otherwise the copy gets fresh passwords. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. For non-migration copies, a running source is stopped for the snapshot and restarted before the copy starts. 
          * @summary Copy and start a Neko Chromium room
          * @param {string} roomId 
          * @param {RoomCopyOptions} roomCopyOptions 
@@ -1614,7 +1935,7 @@ export const RoomsApiFp = function(configuration?: Configuration) {
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
-         * 
+         * In OIDC mode use neko-new/chromium:drag-drop and access instead of room passwords.
          * @summary Create new room
          * @param {RoomSettings} roomSettings 
          * @param {boolean} [start] 
@@ -1625,6 +1946,19 @@ export const RoomsApiFp = function(configuration?: Configuration) {
             const localVarAxiosArgs = await localVarAxiosParamCreator.roomCreate(roomSettings, start, options);
             const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
             const localVarOperationServerBasePath = operationServerMap['RoomsApi.roomCreate']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * Submit a same-origin browser form under the admin path prefix. Share the room URL instead of this endpoint.
+         * @summary Enter an OIDC room as the management administrator
+         * @param {string} roomId 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async roomEnter(roomId: string, options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<void>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.roomEnter(roomId, options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['RoomsApi.roomEnter']?.[localVarOperationServerIndex]?.url;
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
@@ -1792,7 +2126,18 @@ export const RoomsApiFactory = function (configuration?: Configuration, basePath
             return localVarFp.exportAsDockerCompose(options).then((request) => request(axios, basePath));
         },
         /**
-         * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+         * 
+         * @summary Replace the Keycloak access lists of an existing room
+         * @param {string} roomId 
+         * @param {RoomAccess} roomAccess 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        roomAccessSet(roomId: string, roomAccess: RoomAccess, options?: RawAxiosRequestConfig): AxiosPromise<RoomAccess> {
+            return localVarFp.roomAccessSet(roomId, roomAccess, options).then((request) => request(axios, basePath));
+        },
+        /**
+         * Create a separate room from the source image version and settings. In OIDC mode, copying legacy Chromium migrates to the trusted image. Stop a legacy source before inheriting its browser data. Permissions are never inherited. Supply new access lists in OIDC mode; otherwise the copy gets fresh passwords. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. For non-migration copies, a running source is stopped for the snapshot and restarted before the copy starts. 
          * @summary Copy and start a Neko Chromium room
          * @param {string} roomId 
          * @param {RoomCopyOptions} roomCopyOptions 
@@ -1803,7 +2148,7 @@ export const RoomsApiFactory = function (configuration?: Configuration, basePath
             return localVarFp.roomCopy(roomId, roomCopyOptions, options).then((request) => request(axios, basePath));
         },
         /**
-         * 
+         * In OIDC mode use neko-new/chromium:drag-drop and access instead of room passwords.
          * @summary Create new room
          * @param {RoomSettings} roomSettings 
          * @param {boolean} [start] 
@@ -1812,6 +2157,16 @@ export const RoomsApiFactory = function (configuration?: Configuration, basePath
          */
         roomCreate(roomSettings: RoomSettings, start?: boolean, options?: RawAxiosRequestConfig): AxiosPromise<RoomEntry> {
             return localVarFp.roomCreate(roomSettings, start, options).then((request) => request(axios, basePath));
+        },
+        /**
+         * Submit a same-origin browser form under the admin path prefix. Share the room URL instead of this endpoint.
+         * @summary Enter an OIDC room as the management administrator
+         * @param {string} roomId 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        roomEnter(roomId: string, options?: RawAxiosRequestConfig): AxiosPromise<void> {
+            return localVarFp.roomEnter(roomId, options).then((request) => request(axios, basePath));
         },
         /**
          * 
@@ -1947,7 +2302,20 @@ export class RoomsApi extends BaseAPI {
     }
 
     /**
-     * Create a separate room from the source image version and settings, with new credentials. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. A running source is stopped for the snapshot and restarted before the copy starts. 
+     * 
+     * @summary Replace the Keycloak access lists of an existing room
+     * @param {string} roomId 
+     * @param {RoomAccess} roomAccess 
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof RoomsApi
+     */
+    public roomAccessSet(roomId: string, roomAccess: RoomAccess, options?: RawAxiosRequestConfig) {
+        return RoomsApiFp(this.configuration).roomAccessSet(roomId, roomAccess, options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * Create a separate room from the source image version and settings. In OIDC mode, copying legacy Chromium migrates to the trusted image. Stop a legacy source before inheriting its browser data. Permissions are never inherited. Supply new access lists in OIDC mode; otherwise the copy gets fresh passwords. Custom environment variables and non-policy data mounts are not copied. Browser data inheritance requires authenticated admin access and room storage. For non-migration copies, a running source is stopped for the snapshot and restarted before the copy starts. 
      * @summary Copy and start a Neko Chromium room
      * @param {string} roomId 
      * @param {RoomCopyOptions} roomCopyOptions 
@@ -1960,7 +2328,7 @@ export class RoomsApi extends BaseAPI {
     }
 
     /**
-     * 
+     * In OIDC mode use neko-new/chromium:drag-drop and access instead of room passwords.
      * @summary Create new room
      * @param {RoomSettings} roomSettings 
      * @param {boolean} [start] 
@@ -1970,6 +2338,18 @@ export class RoomsApi extends BaseAPI {
      */
     public roomCreate(roomSettings: RoomSettings, start?: boolean, options?: RawAxiosRequestConfig) {
         return RoomsApiFp(this.configuration).roomCreate(roomSettings, start, options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * Submit a same-origin browser form under the admin path prefix. Share the room URL instead of this endpoint.
+     * @summary Enter an OIDC room as the management administrator
+     * @param {string} roomId 
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof RoomsApi
+     */
+    public roomEnter(roomId: string, options?: RawAxiosRequestConfig) {
+        return RoomsApiFp(this.configuration).roomEnter(roomId, options).then((request) => request(this.axios, this.basePath));
     }
 
     /**
@@ -2104,6 +2484,240 @@ export class RoomsApi extends BaseAPI {
      */
     public roomsList(labels?: { [key: string]: string; }, options?: RawAxiosRequestConfig) {
         return RoomsApiFp(this.configuration).roomsList(labels, options).then((request) => request(this.axios, this.basePath));
+    }
+}
+
+
+
+/**
+ * UserApi - axios parameter creator
+ * @export
+ */
+export const UserApiAxiosParamCreator = function (configuration?: Configuration) {
+    return {
+        /**
+         * 
+         * @summary End the current OIDC session using a same-origin browser form
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        userLogout: async (options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            const localVarPath = `/auth/logout`;
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'POST', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * 
+         * @summary List rooms available to the current Keycloak user
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        userPortal: async (options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            const localVarPath = `/user/api`;
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'GET', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * Requires allow_create and a same-origin request. Only a name is accepted. The creator gets user access, not room administrator access. 
+         * @summary Create and start a room with a fresh Chromium profile
+         * @param {UserRoomSettings} userRoomSettings 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        userRoomCreate: async (userRoomSettings: UserRoomSettings, options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            // verify required parameter 'userRoomSettings' is not null or undefined
+            assertParamExists('userRoomCreate', 'userRoomSettings', userRoomSettings)
+            const localVarPath = `/user/api/rooms`;
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'POST', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+
+    
+            localVarHeaderParameter['Content-Type'] = 'application/json';
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+            localVarRequestOptions.data = serializeDataIfNeeded(userRoomSettings, localVarRequestOptions, configuration)
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+    }
+};
+
+/**
+ * UserApi - functional programming interface
+ * @export
+ */
+export const UserApiFp = function(configuration?: Configuration) {
+    const localVarAxiosParamCreator = UserApiAxiosParamCreator(configuration)
+    return {
+        /**
+         * 
+         * @summary End the current OIDC session using a same-origin browser form
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async userLogout(options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<void>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.userLogout(options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['UserApi.userLogout']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * 
+         * @summary List rooms available to the current Keycloak user
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async userPortal(options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<UserPortal>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.userPortal(options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['UserApi.userPortal']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * Requires allow_create and a same-origin request. Only a name is accepted. The creator gets user access, not room administrator access. 
+         * @summary Create and start a room with a fresh Chromium profile
+         * @param {UserRoomSettings} userRoomSettings 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async userRoomCreate(userRoomSettings: UserRoomSettings, options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<RoomEntry>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.userRoomCreate(userRoomSettings, options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['UserApi.userRoomCreate']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+    }
+};
+
+/**
+ * UserApi - factory interface
+ * @export
+ */
+export const UserApiFactory = function (configuration?: Configuration, basePath?: string, axios?: AxiosInstance) {
+    const localVarFp = UserApiFp(configuration)
+    return {
+        /**
+         * 
+         * @summary End the current OIDC session using a same-origin browser form
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        userLogout(options?: RawAxiosRequestConfig): AxiosPromise<void> {
+            return localVarFp.userLogout(options).then((request) => request(axios, basePath));
+        },
+        /**
+         * 
+         * @summary List rooms available to the current Keycloak user
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        userPortal(options?: RawAxiosRequestConfig): AxiosPromise<UserPortal> {
+            return localVarFp.userPortal(options).then((request) => request(axios, basePath));
+        },
+        /**
+         * Requires allow_create and a same-origin request. Only a name is accepted. The creator gets user access, not room administrator access. 
+         * @summary Create and start a room with a fresh Chromium profile
+         * @param {UserRoomSettings} userRoomSettings 
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        userRoomCreate(userRoomSettings: UserRoomSettings, options?: RawAxiosRequestConfig): AxiosPromise<RoomEntry> {
+            return localVarFp.userRoomCreate(userRoomSettings, options).then((request) => request(axios, basePath));
+        },
+    };
+};
+
+/**
+ * UserApi - object-oriented interface
+ * @export
+ * @class UserApi
+ * @extends {BaseAPI}
+ */
+export class UserApi extends BaseAPI {
+    /**
+     * 
+     * @summary End the current OIDC session using a same-origin browser form
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof UserApi
+     */
+    public userLogout(options?: RawAxiosRequestConfig) {
+        return UserApiFp(this.configuration).userLogout(options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * 
+     * @summary List rooms available to the current Keycloak user
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof UserApi
+     */
+    public userPortal(options?: RawAxiosRequestConfig) {
+        return UserApiFp(this.configuration).userPortal(options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * Requires allow_create and a same-origin request. Only a name is accepted. The creator gets user access, not room administrator access. 
+     * @summary Create and start a room with a fresh Chromium profile
+     * @param {UserRoomSettings} userRoomSettings 
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof UserApi
+     */
+    public userRoomCreate(userRoomSettings: UserRoomSettings, options?: RawAxiosRequestConfig) {
+        return UserApiFp(this.configuration).userRoomCreate(userRoomSettings, options).then((request) => request(this.axios, this.basePath));
     }
 }
 

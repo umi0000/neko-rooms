@@ -1,8 +1,12 @@
 <template>
-  <v-container>
-
-    <!-- show off-site -->
-    <div v-if="configConnections" class="text-center" style="position: absolute; left: 50%; transform: translate(-50%, -100%)">
+  <v-container v-if="!configured" class="text-center">
+    <v-alert v-if="error" type="error">
+      {{ error }} <v-btn text @click="loadConfig">Retry</v-btn>
+    </v-alert>
+    <v-progress-circular v-else indeterminate />
+  </v-container>
+  <v-container v-else>
+    <div v-if="configConnections" class="text-center mb-5">
       <p>Ports used:</p>
       <v-progress-circular
         :rotate="270"
@@ -15,6 +19,8 @@
       </v-progress-circular>
     </div>
 
+    <PortalAccess v-if="oidc" class="mb-5" />
+    <v-alert v-if="error" type="error">{{ error }}</v-alert>
     <v-row>
       <v-col class="mb-3">
         <v-select
@@ -35,7 +41,7 @@
         </v-tooltip>
       </v-col>
       <v-col class="text-right">
-        <RoomsQuick class="mr-3" />
+        <RoomsQuick v-if="!oidc" class="mr-3" />
         <v-dialog v-model="dialog" persistent max-width="600px">
           <template v-slot:activator="{ on, attrs }">
             <v-btn
@@ -55,7 +61,7 @@
 
     <RoomsList :loading="loading" />
 
-    <div class="mt-5 text-center">
+    <div v-if="!oidc" class="mt-5 text-center">
       <Pull />
     </div>
   </v-container>
@@ -63,7 +69,8 @@
 
 <script lang="ts">
 import { Component, Vue, Watch } from 'vue-property-decorator'
-import { AxiosError } from 'axios'
+import { apiError } from '@/utils/apiError'
+import PortalAccess from '@/components/PortalAccess.vue'
 import RoomsList from '@/components/RoomsList.vue'
 import RoomsQuick from '@/components/RoomsQuick.vue'
 import RoomsCreate from '@/components/RoomsCreate.vue'
@@ -72,6 +79,7 @@ import { RoomEntry } from '@/api/index'
 
 @Component({
   components: {
+    PortalAccess,
     RoomsList,
     RoomsQuick,
     RoomsCreate,
@@ -81,6 +89,8 @@ import { RoomEntry } from '@/api/index'
 export default class Home extends Vue {
   public loading = false
   public dialog = false
+  public configured = false
+  public error = ''
 
   public interval!: number
   public autoRefresh = 0
@@ -93,6 +103,10 @@ export default class Home extends Vue {
     { text: '60s', value: 60 },
   ]
 
+  get oidc(): boolean {
+    return this.$store.state.roomsConfig.oidc_enabled
+  }
+
   get configConnections() {
     return this.$store.state.roomsConfig.connections
   }
@@ -103,20 +117,15 @@ export default class Home extends Vue {
   }
 
   async LoadRooms() {
-    // do not load config if document is hidden
-    if (document.hidden) return
+    if (!this.configured) return
 
     this.loading = true
 
     try {
       await this.$store.dispatch('ROOMS_LOAD')
+      this.error = ''
     } catch(e) {
-      const response = (e as AxiosError).response
-      if (response) {
-        console.error('Server error', response.data)
-      } else {
-        console.error('Network error', String(e))
-      }
+      this.error = apiError(e)
     } finally {
       this.loading = false
     }
@@ -130,25 +139,27 @@ export default class Home extends Vue {
   
     if (this.autoRefresh > 0) {
       this.sseClose()
-      this.interval = window.setInterval(this.LoadRooms, this.autoRefresh * 1000)
+      this.interval = window.setInterval(() => {
+        if (!document.hidden) this.LoadRooms()
+      }, this.autoRefresh * 1000)
     } else if (this.autoRefresh == 0) {
       this.sseStart()
     }
   }
 
-  async mounted() {
+  mounted() {
+    this.loadConfig()
+  }
+
+  async loadConfig() {
+    this.error = ''
     try {
       await this.$store.dispatch('ROOMS_CONFIG')
-    } catch(e) {
-      const response = (e as AxiosError).response
-      if (response) {
-        console.error('Server error', response.data)
-      } else {
-        console.error('Network error', String(e))
-      }
+      this.configured = true
+      await this.LoadRooms()
+    } catch (e) {
+      this.error = apiError(e)
     }
-
-    await this.LoadRooms()
   }
 
   beforeDestroy() {
