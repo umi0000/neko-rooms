@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -120,6 +121,26 @@ func New(ctx context.Context, issuer, clientID, clientSecret, externalURL string
 	}
 	rand.Read(m.loginKey[:])
 	return m, nil
+}
+
+// ActiveUsers returns unique users with a currently active neko-rooms login session.
+func (m *Manager) ActiveUsers() []User {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	seen := make(map[string]bool)
+	out := make([]User, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		if !s.active(now) || seen[s.Username] {
+			continue
+		}
+		seen[s.Username] = true
+		u := s.User
+		u.Groups = slices.Clone(u.Groups)
+		out = append(out, u)
+	}
+	slices.SortFunc(out, func(a, b User) int { return strings.Compare(a.Username, b.Username) })
+	return out
 }
 
 func (m *Manager) Mount(r chi.Router) {

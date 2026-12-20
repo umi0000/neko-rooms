@@ -13,6 +13,8 @@ tags:
     description: Admin room endpoints under the configured admin prefix. OIDC deployments require HTTP Basic authentication here.
   - name: user
     description: OIDC portal endpoints at the site root. Sign in at /user/ before calling these endpoints.
+  - name: keycloak
+    description: Admin Keycloak identity lookup endpoints.
 paths:
   /user/api:
     get:
@@ -112,6 +114,26 @@ paths:
           description: Request not same-origin
         '415':
           description: Expected application/json
+        '500':
+          description: Internal server error
+  /api/keycloak/users:
+    get:
+      tags: [keycloak]
+      summary: List Keycloak users for room access editing
+      operationId: keycloakUsers
+      responses:
+        '200':
+          description: Minimal Keycloak user identities
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/KeycloakUser'
+        '401':
+          description: Admin authentication required
+        '503':
+          description: Keycloak user lookup is unavailable
         '500':
           description: Internal server error
   /api/config/rooms:
@@ -613,6 +635,18 @@ components:
           type: boolean
           description: Allow Keycloak users to create new rooms in the user portal.
           default: false
+
+    KeycloakUser:
+      type: object
+      additionalProperties: false
+      required: [username]
+      properties:
+        username:
+          type: string
+          description: Exact Keycloak preferred username used by room access lists.
+        display_name:
+          type: string
+          description: Display name, when available.
 
     UserPortal:
       type: object

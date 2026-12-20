@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/m1k1o/neko-rooms/internal/config"
 	"github.com/m1k1o/neko-rooms/internal/identity"
+	"github.com/m1k1o/neko-rooms/internal/keycloak"
 	"github.com/m1k1o/neko-rooms/internal/types"
 	"github.com/spf13/viper"
 )
@@ -28,10 +29,11 @@ type provider interface {
 type Gateway struct {
 	*store
 	sessions
-	id     provider
-	origin string
-	admin  string
-	rooms  types.RoomManager
+	id       provider
+	keycloak *keycloak.Client
+	origin   string
+	admin    string
+	rooms    types.RoomManager
 }
 
 func New(ctx context.Context, c *config.Room, server *config.Server, rooms types.RoomManager) (*Gateway, error) {
@@ -64,6 +66,14 @@ func New(ctx context.Context, c *config.Room, server *config.Server, rooms types
 	if err != nil {
 		return nil, err
 	}
+	kc, err := keycloak.New(issuer, client, secret)
+	if err != nil {
+		return nil, err
+	}
+	g.keycloak = kc
+	if err != nil {
+		return nil, err
+	}
 	g.id = id
 	c.TrustedPublicKey = base64.RawURLEncoding.EncodeToString(s.key.Public().(ed25519.PublicKey))
 	c.InitAccess = g.setAccess
@@ -75,6 +85,14 @@ func New(ctx context.Context, c *config.Room, server *config.Server, rooms types
 	c.NekoImages = []string{config.TrustedImage}
 	go g.maintain(ctx)
 	return g, nil
+}
+
+func (g *Gateway) KeycloakUsers() *keycloak.Client { return g.keycloak }
+func (g *Gateway) ActiveUsers() []identity.User {
+	if manager, ok := g.id.(*identity.Manager); ok {
+		return manager.ActiveUsers()
+	}
+	return nil
 }
 
 func (g *Gateway) setAccess(id string, a types.RoomAccess) error {

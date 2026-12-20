@@ -245,6 +245,26 @@ export interface RoomAccess {
     'admins': Array<string>;
 }
 /**
+ * Minimal Keycloak identity used by room access editing.
+ * @export
+ * @interface KeycloakUser
+ */
+export interface KeycloakUser {
+    /**
+     * Exact Keycloak preferred username.
+     * @type {string}
+     * @memberof KeycloakUser
+     */
+    'username': string;
+    /**
+     * Display name, when available.
+     * @type {string}
+     * @memberof KeycloakUser
+     */
+    'display_name'?: string;
+}
+
+/**
  * 
  * @export
  * @interface RoomCopyOptions
@@ -1303,6 +1323,103 @@ export class DefaultApi extends BaseAPI {
     }
 }
 
+
+
+/**
+ * KeycloakApi - axios parameter creator
+ * @export
+ */
+export const KeycloakApiAxiosParamCreator = function (configuration?: Configuration) {
+    return {
+        /**
+         * List Keycloak users for room access editing
+         * @summary List Keycloak users for room access editing
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        keycloakUsers: async (options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            const localVarPath = `/api/keycloak/users`;
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'GET', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+    }
+};
+
+/**
+ * KeycloakApi - functional programming interface
+ * @export
+ */
+export const KeycloakApiFp = function(configuration?: Configuration) {
+    const localVarAxiosParamCreator = KeycloakApiAxiosParamCreator(configuration)
+    return {
+        /**
+         * List Keycloak users for room access editing
+         * @summary List Keycloak users for room access editing
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async keycloakUsers(options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<Array<KeycloakUser>>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.keycloakUsers(options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['KeycloakApi.keycloakUsers']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+    }
+};
+
+/**
+ * KeycloakApi - factory interface
+ * @export
+ */
+export const KeycloakApiFactory = function (configuration?: Configuration, basePath?: string, axios?: AxiosInstance) {
+    const localVarFp = KeycloakApiFp(configuration)
+    return {
+        /**
+         * List Keycloak users for room access editing
+         * @summary List Keycloak users for room access editing
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        keycloakUsers(options?: RawAxiosRequestConfig): AxiosPromise<Array<KeycloakUser>> {
+            return localVarFp.keycloakUsers(options).then((request) => request(axios, basePath));
+        },
+    };
+};
+
+/**
+ * KeycloakApi - object-oriented interface
+ * @export
+ * @class KeycloakApi
+ * @extends {BaseAPI}
+ */
+export class KeycloakApi extends BaseAPI {
+    /**
+     * List Keycloak users for room access editing
+     * @summary List Keycloak users for room access editing
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     * @memberof KeycloakApi
+     */
+    public keycloakUsers(options?: RawAxiosRequestConfig) {
+        return KeycloakApiFp(this.configuration).keycloakUsers(options).then((request) => request(this.axios, this.basePath));
+    }
+}
 
 
 /**

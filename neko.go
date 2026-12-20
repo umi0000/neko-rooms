@@ -163,6 +163,9 @@ func (main *MainCtx) Start() {
 		main.Configs.Room.WaitEnabled,
 	)
 	main.apiManager.Gateway = gate
+	if gate != nil {
+		main.apiManager.SetKeycloak(gate.KeycloakUsers())
+	}
 	main.proxyManager.Gateway = gate
 	main.proxyManager.Start()
 

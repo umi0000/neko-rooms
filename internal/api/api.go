@@ -6,14 +6,16 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/m1k1o/neko-rooms/internal/gateway"
+	"github.com/m1k1o/neko-rooms/internal/keycloak"
 	"github.com/m1k1o/neko-rooms/internal/types"
 )
 
 type ApiManagerCtx struct {
-	Gateway *gateway.Gateway
-	logger  zerolog.Logger
-	rooms   types.RoomManager
-	pull    types.PullManager
+	Gateway  *gateway.Gateway
+	logger   zerolog.Logger
+	rooms    types.RoomManager
+	pull     types.PullManager
+	keycloak *keycloak.Client
 }
 
 func New(rooms types.RoomManager, pull types.PullManager) *ApiManagerCtx {
@@ -24,12 +26,17 @@ func New(rooms types.RoomManager, pull types.PullManager) *ApiManagerCtx {
 	}
 }
 
+func (manager *ApiManagerCtx) SetKeycloak(client *keycloak.Client) {
+	manager.keycloak = client
+}
+
 func (manager *ApiManagerCtx) Mount(r chi.Router) {
 	//
 	// config
 	//
 
 	r.Get("/config/rooms", manager.configRooms)
+	r.Get("/keycloak/users", manager.keycloakUsers)
 	if manager.Gateway != nil {
 		r.Get("/access", manager.Gateway.Options)
 		r.Put("/access", manager.Gateway.Options)
